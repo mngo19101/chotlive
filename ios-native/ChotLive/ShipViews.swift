@@ -164,6 +164,7 @@ enum ReviewResume {
         var valueEdited: Bool
         var goodsText: String
         var extras: [String]
+        var special: [String]
         var notePicks: [String]
         var noteOther: String
         var noteSaved: Bool
@@ -208,6 +209,8 @@ struct ShipReviewSheet: View {
     private enum Picker { case extras, notes }
     @State private var picker: Picker?
     @State private var extras: [String] = []
+    /// Tính chất hàng hóa đặc biệt shop tự tick (không gồm mã Viettel Post bắt buộc, xem `requiredSpecial`).
+    @State private var special: [String] = []
     @State private var notePicks: [String] = []
     @State private var noteOther = ""
     @State private var templates: [String] = UserDefaults.standard.stringArray(forKey: VtpExtras.templatesKey) ?? VtpExtras.defaultTemplates
@@ -262,6 +265,7 @@ struct ShipReviewSheet: View {
                  // Giữ cả khi cài đặt đang có tên hàng, để lỡ xoá trống cài đặt thì tên đã nhập vẫn còn.
                  goodsName: Vtp.cleanGoods(goodsText).isEmpty ? nil : Vtp.cleanGoods(goodsText),
                  extras: VtpExtras.joined(extras),
+                 special: VtpSpecial.joined(special),
                  orderNote: noteValue.isEmpty ? nil : noteValue)
     }
 
@@ -410,7 +414,8 @@ struct ShipReviewSheet: View {
         ReviewResume.Form(checked: checked, pay: pay, payer: payer, fee: fee, depositText: depositText,
                           weightText: weightText, codText: codText, lengthText: lengthText, widthText: widthText,
                           heightText: heightText, codEdited: codEdited, valueText: valueText, valueEdited: valueEdited,
-                          goodsText: goodsText, extras: extras, notePicks: notePicks, noteOther: noteOther, noteSaved: noteSaved)
+                          goodsText: goodsText, extras: extras, special: special, notePicks: notePicks, noteOther: noteOther,
+                          noteSaved: noteSaved)
     }
 
     private func restore(_ f: ReviewResume.Form) {
@@ -431,6 +436,7 @@ struct ShipReviewSheet: View {
         valueEdited = f.valueEdited
         goodsText = f.goodsText
         extras = f.extras
+        special = f.special
         notePicks = f.notePicks
         noteOther = f.noteOther
         noteSaved = f.noteSaved
@@ -603,6 +609,8 @@ struct ShipReviewSheet: View {
                     .frame(height: 44)
                     .cardStyle(12)
             }
+            // Chưa kết nối Viettel Post thì không tạo vận đơn: không cần tính chất hàng.
+            if !shipsDirect { specialRow }
             if needsSize {
                 VStack(alignment: .leading, spacing: 6) {
                     fieldLabel("Kích thước ") + T("*", 13, .bold, Theme.red)
@@ -806,6 +814,8 @@ extension ShipReviewSheet {
         } else if !reviewed && extrasRemember {
             extras = VtpExtras.clean(extrasDefault)
         }
+        // Tính chất hàng tick lần duyệt trước (mã bắt buộc không lưu, tự thêm theo giá trị / cân nặng).
+        special = VtpSpecial.clean(ships.compactMap(\.special).first)
         let note: String
         if let saved = ships.compactMap(\.orderNote).first {
             noteSaved = true
@@ -892,6 +902,90 @@ extension ShipReviewSheet {
         }
     }
 
+    // MARK: Tính chất hàng hóa đặc biệt
+
+    /// Mã Viettel Post bắt buộc với đơn đang duyệt (giá trị / thu hộ từ 3 triệu, từ 100kg, cạnh từ 1,5m):
+    /// tick sẵn và khoá như trang viettelpost.vn.
+    fileprivate var requiredSpecial: [String] {
+        guard let t = trial else { return [] }
+        return VtpSpecial.required(goods: t.goods, cod: t.cod, weightG: t.weightG, size: t.size)
+    }
+
+    /// Phụ phí các ô đang tick (đã gồm VAT); nil khi chưa biết giá của một ô nào đó.
+    fileprivate var specialTotal: Int? {
+        let on = VtpSpecial.clean(special + requiredSpecial)
+        guard !on.isEmpty else { return 0 }
+        var sum = 0
+        for c in on {
+            guard let p = prices[c], let v = p else { return nil }
+            sum += v
+        }
+        return sum
+    }
+
+    fileprivate var specialRow: some View {
+        let need = requiredSpecial
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                T("Tính chất hàng hóa đặc biệt", 12, .semibold, Theme.muted)
+                Spacer()
+                if pricesLoading {
+                    ProgressView().scaleEffect(0.7)
+                } else if let total = specialTotal, total > 0 {
+                    T("+" + money(total), 13, .bold, Theme.orange)
+                }
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(VtpSpecial.all.enumerated()), id: \.element.code) { i, item in
+                    if i > 0 { Rectangle().fill(Theme.line.opacity(0.7)).frame(height: 1).padding(.leading, 50) }
+                    specialItem(item, locked: need.contains(item.code))
+                }
+            }
+            .cardStyle(12)
+            if !need.isEmpty {
+                T("Viettel Post bắt buộc \(VtpSpecial.names(need)) với đơn này, không bỏ chọn được.", 12, .medium, Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func specialItem(_ item: VtpSpecial.Item, locked: Bool) -> some View {
+        let on = locked || special.contains(item.code)
+        let off = !locked && refused(item.code)
+        let price: Int? = prices[item.code] ?? nil
+        return Button {
+            guard !locked, !off else { return }
+            if on { special.removeAll { $0 == item.code } } else { special = VtpSpecial.clean(special + [item.code]) }
+            // Lần đầu tick: hỏi giá để shop thấy phụ phí ngay (cùng một lượt hỏi với dịch vụ cộng thêm).
+            if prices.isEmpty { loadPrices() }
+        } label: {
+            HStack(spacing: 12) {
+                TickCircle(on: on && !off, enabled: !off && !locked)
+                VStack(alignment: .leading, spacing: 2) {
+                    T(item.name, 15, .semibold, off ? Theme.faint : Theme.ink)
+                    if off {
+                        T("Gói đang chọn không nhận", 11.5, .medium, Theme.faint)
+                    } else if locked {
+                        T("Bắt buộc · \(item.hint)", 11.5, .medium, Theme.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !item.hint.isEmpty {
+                        T(item.hint, 11.5, .medium, Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let price {
+                    T("+" + money(price), 14, .bold, on ? Theme.ink : Theme.muted).fixedSize()
+                } else if off {
+                    T("—", 14, .bold, Theme.faint)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: Bảng chọn dịch vụ
 
     private var service: String { UserDefaults.standard.string(forKey: Vtp.serviceKey) ?? Vtp.defaultService }
@@ -924,7 +1018,9 @@ extension ShipReviewSheet {
             return
         }
         var payload = VtpTrack.payload(g)
+        // Giá từng mã tính riêng so với cước không kèm gì, như trang viettelpost.vn hiện.
         payload["extras"] = ""
+        payload["special"] = ""
         pricesLoading = true
         pricesError = nil
         Task { @MainActor in
@@ -1498,6 +1594,7 @@ struct VtpExportSheet: View {
                         }
                         kv("Thu hộ (COD)", money(s.cod), strong: true)
                         if !s.extras.isEmpty { kv("Dịch vụ thêm", VtpExtras.names(s.extras)) }
+                        if !s.special.isEmpty { kv("Tính chất hàng", VtpSpecial.names(s.special)) }
                     }
                     detailBox("CƯỚC DỰ TÍNH · \(service)") {
                         if busy {

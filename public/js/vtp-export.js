@@ -67,6 +67,20 @@ export function cleanExtras(v) {
   return VTP_EXTRAS.filter((c) => picked.has(c));
 }
 
+/**
+ * "Tính chất hàng hóa đặc biệt" (4 ô trên trang tạo đơn viettelpost.vn): Giá trị cao, Quá khổ quá tải,
+ * Dễ vỡ chất lỏng, Gửi có điều kiện. Web gửi trong ORDER_TYPE_ADD; API đối tác nhận trong ORDER_SERVICE_ADD
+ * cùng dịch vụ cộng thêm (kiểm 29/11/2026: cước khớp web từng đồng).
+ */
+export const VTP_SPECIAL = ['HGC', 'PQKQT', 'PDVCL', 'PDK'];
+
+/** Như cleanExtras, cho tính chất hàng hóa đặc biệt. */
+export function cleanSpecial(v) {
+  const list = Array.isArray(v) ? v : String(v ?? '').split(',');
+  const picked = new Set(list.map((x) => String(x ?? '').trim().toUpperCase()));
+  return VTP_SPECIAL.filter((c) => picked.has(c));
+}
+
 export function goodsTotal(o) {
   const sub = (o.items || []).reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 1), 0);
   return Math.max(0, sub - (Number(o.discount) || 0));

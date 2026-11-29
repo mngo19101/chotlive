@@ -261,6 +261,7 @@ final class VtpExportTests: XCTestCase {
         XCTAssertEqual(p["senderPays"] as? Bool, false)
         XCTAssertEqual(p["address"] as? String, g.summary.address.line)
         XCTAssertNil(p["size"])
+        XCTAssertEqual(p["special"] as? String, "", "không tick tính chất hàng thì gửi rỗng")
 
         var again = ShipInfo(state: "ready", pay: "cod")
         again.vtpOldCode = "156288120034"

@@ -125,7 +125,7 @@ struct VtpQuote: Equatable, Codable {
         let s = g.baseSummary ?? g.summary
         let size = s.size.map { "\($0.0)x\($0.1)x\($0.2)" } ?? ""
         return [g.id, s.address.line, "\(s.cod)", "\(s.goods)", "\(s.weightG)", size, service,
-                s.extras.joined(separator: ",")].joined(separator: "|")
+                s.extras.joined(separator: ","), s.special.joined(separator: ",")].joined(separator: "|")
     }
 }
 
@@ -330,7 +330,9 @@ enum VtpTrack {
             "senderPays": s.senderPays,
             "note": String(s.note.prefix(150)),
             // Dịch vụ cộng thêm chọn ở bảng Duyệt đơn; máy chủ lọc lại theo danh sách được phép.
-            "extras": s.extras.joined(separator: ",")
+            "extras": s.extras.joined(separator: ","),
+            // Tính chất hàng hóa đặc biệt (gồm cả mã bắt buộc); máy chủ gửi kèm dịch vụ cộng thêm cho Viettel Post.
+            "special": s.special.joined(separator: ",")
         ]
         if let z = s.size { p["size"] = [z.0, z.1, z.2] }
         return p
@@ -446,10 +448,11 @@ extension LiveClient {
         guard let r, r.0 == 200 else { return (Self.errorText(r, "Không hỏi được giá dịch vụ"), [:]) }
         var out: [String: Int?] = [:]
         let raw = r.1["prices"] as? [String: Any] ?? [:]
-        for svc in VtpExtras.all {
-            guard let v = raw[svc.code] else { continue }
+        // Dịch vụ cộng thêm và tính chất hàng hóa đặc biệt (máy chủ bản cũ không trả giá phần sau).
+        for code in VtpExtras.all.map(\.code) + VtpSpecial.all.map(\.code) {
+            guard let v = raw[code] else { continue }
             // null (NSNull) là gói không nhận dịch vụ này.
-            out[svc.code] = .some((v as? NSNumber)?.intValue)
+            out[code] = .some((v as? NSNumber)?.intValue)
         }
         return (nil, out)
     }

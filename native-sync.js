@@ -9,7 +9,7 @@
  * - Trường chỉ web mới có (mã đơn, phí ship, giảm giá...) được giữ nguyên.
  */
 import crypto from 'node:crypto';
-import { cleanExtras, vtpAttemptOpen } from './public/js/vtp-export.js';
+import { cleanExtras, cleanSpecial, vtpAttemptOpen } from './public/js/vtp-export.js';
 
 const TIME_ZONE = 'Asia/Ho_Chi_Minh';
 const hmFormat = new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit' });
@@ -106,6 +106,8 @@ export function nativeShip(ship) {
     goodsName: textOrNull(String(ship.goodsName ?? '').replace(/\s+/g, ' ').trim(), 100),
     // Dịch vụ cộng thêm chọn ở bảng Duyệt đơn ("GBH,GDK"): chỉ giữ mã trong danh sách được chọn.
     extras: textOrNull(cleanExtras(ship.extras).join(','), 80),
+    // Tính chất hàng hóa đặc biệt shop tick ("HGC,PDVCL"): chỉ giữ 4 mã của Viettel Post.
+    special: textOrNull(cleanSpecial(ship.special).join(','), 40),
     // Ghi chú vận đơn shop chọn/gõ ở bảng Duyệt đơn; null là dùng ghi chú giao hàng của khách như trước.
     orderNote: textOrNull(String(ship.orderNote ?? '').replace(/\s+/g, ' ').trim(), 300),
     // Nháp Viettel Post do app đẩy từ máy: app ghi, máy chủ chỉ lưu và đồng bộ lại.

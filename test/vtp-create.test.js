@@ -15,7 +15,8 @@ const WARDS = [
 // Danh mục thật có hơn 10.000 dòng; mock lặp cho đủ ngưỡng "không rỗng".
 const WARD_LIST = [...WARDS, ...Array.from({ length: 1000 }, (_, i) => ({ WARDS_ID: 100000 + i, WARDS_ID_NEW: 60000 + i, WARDS_NAME: 'X', WARDS_NAME_NEW: 'Xã X', PROVINCE_ID_NEW: 1, PROVINCE_NAME_NEW: 'Tỉnh X' }))];
 
-const EXTRA_PRICE = { GBH: 5000, GBP: 5500, GDK: 16500, GGC: 10000, GST: 120000, GTT: 5500, PTTX: 7000, SMS: 1500, ZNS: 600 };
+const EXTRA_PRICE = { GBH: 5000, GBP: 5500, GDK: 16500, GGC: 10000, GST: 120000, GTT: 5500, PTTX: 7000, SMS: 1500, ZNS: 600,
+  HGC: 5000, PQKQT: 1001, PDVCL: 1001, PDK: 3301 };
 
 const server = http.createServer((req, res) => {
   let body = '';
@@ -259,6 +260,17 @@ test('dịch vụ cộng thêm: tạo vận đơn gửi đúng mã đã lọc, k
   assert.equal(calls.findLast((c) => c.url === '/v2/order/createOrderNlp').body.ORDER_SERVICE_ADD, null);
 });
 
+test('tính chất hàng đặc biệt: gửi API đối tác trong ORDER_SERVICE_ADD sau dịch vụ cộng thêm, lọc mã lạ', async () => {
+  let r = await vtp.vtpCreateOrder(store, 'u1', group({ extras: 'SMS', special: 'pdvcl, HGC,XYZ' }), 'VSL9', wards);
+  assert.equal(r.ok, true);
+  assert.equal(calls.findLast((c) => c.url === '/v2/order/createOrderNlp').body.ORDER_SERVICE_ADD, 'SMS,HGC,PDVCL');
+  r = await vtp.vtpCreateOrder(store, 'u1', group({ special: 'PDK' }), 'VSL9', wards);
+  assert.equal(calls.findLast((c) => c.url === '/v2/order/createOrderNlp').body.ORDER_SERVICE_ADD, 'PDK');
+  const q = await vtp.vtpQuote(store, 'u1', group({ special: 'PDVCL' }), 'VSL9', wards);
+  assert.equal(q.fee, 18480 + 1001);
+  assert.equal(calls.findLast((c) => c.url === '/v2/order/getPriceNlp').body.ORDER_SERVICE_ADD, 'PDVCL');
+});
+
 test('dịch vụ cộng thêm: hỏi cước nháp có cộng dịch vụ đã chọn', async () => {
   const q = await vtp.vtpQuote(store, 'u1', group({ extras: 'GBH,GDK,SMS' }), 'VSL9', wards);
   assert.equal(q.ok, true);
@@ -270,7 +282,11 @@ test('dịch vụ cộng thêm: giá từng dịch vụ là phần chênh, gói 
   const r = await vtp.vtpExtraPrices(store, 'u1', group(), 'VSL9');
   assert.equal(r.ok, true);
   assert.equal(r.base, 18480);
-  assert.deepEqual(Object.keys(r.prices).sort(), [...vtp.VTP_EXTRAS].sort());
+  assert.deepEqual(Object.keys(r.prices).sort(), [...vtp.VTP_EXTRAS, ...vtp.VTP_SPECIAL].sort());
+  // Tính chất hàng hóa đặc biệt: giá đo thật trên viettelpost.vn 29/11/2026 (cùng tuyến, 1kg, 450.000đ).
+  assert.equal(r.prices.HGC, 5000);
+  assert.equal(r.prices.PDVCL, 1001);
+  assert.equal(r.prices.PDK, 3301);
   assert.equal(r.prices.GBH, 5000);
   assert.equal(r.prices.GDK, 16500);
   assert.equal(r.prices.GG1P, 0);

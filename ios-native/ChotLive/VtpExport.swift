@@ -119,6 +119,8 @@ enum Vtp {
         var goodsName = Vtp.defaultGoodsName
         /// Mã dịch vụ cộng thêm đã chọn ("GBH", "GDK"…), theo thứ tự danh sách VtpExtras.
         var extras: [String] = []
+        /// Tính chất hàng hóa đặc biệt ("HGC", "PDVCL"…): shop tick cộng mã Viettel Post bắt buộc với đơn này.
+        var special: [String] = []
         var problems: [String] = []
     }
 
@@ -194,6 +196,9 @@ enum Vtp {
         // Ghi chú chọn ở bảng Duyệt đơn (đơn mới nhất thắng); chưa chọn thì vẫn là ghi chú giao hàng của khách.
         s.note = last(lines) { $0.orderNote.flatMap { $0.isEmpty ? nil : $0 } } ?? address?.note ?? ""
         s.extras = VtpExtras.clean(last(lines) { $0.extras })
+        // Viettel Post bắt buộc HGC (từ 3 triệu) và PQKQT (từ 100kg / cạnh 1,5m): thiếu là họ từ chối tính cước.
+        s.special = VtpSpecial.clean((VtpSpecial.clean(last(lines) { $0.special })
+            + VtpSpecial.required(goods: s.goods, cod: s.cod, weightG: s.weightG, size: s.size)))
         if phoneRe.firstMatch(in: s.phone, range: NSRange(location: 0, length: (s.phone as NSString).length)) == nil {
             s.problems.append("Thiếu số điện thoại")
         }

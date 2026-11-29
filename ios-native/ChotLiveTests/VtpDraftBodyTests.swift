@@ -118,6 +118,47 @@ final class VtpDraftBodyTests: XCTestCase {
         XCTAssertEqual(b["ORDER_NOTE"] as? String, "Cho khách xem hàng; Giao sau 17h")
     }
 
+    /// Tính chất hàng hóa đặc biệt đi trong ORDER_TYPE_ADD như trang viettelpost.vn, không lẫn vào dịch vụ cộng thêm.
+    func testBodySendsSpecialGoodsInOrderTypeAdd() {
+        let plain = group([order("a", ship: ShipInfo(state: "ready", pay: "cod"))])
+        XCTAssertEqual(VtpDraftBody.make(plain, kho: kho, place: place, service: "VSL9")["ORDER_TYPE_ADD"] as? String, "")
+
+        let picked = group([order("a", ship: ShipInfo(state: "ready", pay: "cod", extras: "SMS", special: "pdvcl,XYZ,PDK"))])
+        let b = VtpDraftBody.make(picked, kho: kho, place: place, service: "VSL9")
+        XCTAssertEqual(b["ORDER_TYPE_ADD"] as? String, "PDVCL,PDK", "chỉ 4 mã của Viettel Post, theo thứ tự trên web")
+        XCTAssertEqual(b["ORDER_SERVICE_ADD"] as? String, "SMS", "dịch vụ cộng thêm vẫn ở trường cũ")
+
+        let h = VtpDraftBody.hash(plain, service: "VSL9")
+        XCTAssertNotEqual(h, VtpDraftBody.hash(picked, service: "VSL9"), "tick tính chất hàng: nháp cũ phải đẩy lại")
+        let noSpecial = group([order("a", ship: ShipInfo(state: "ready", pay: "cod", special: nil))])
+        XCTAssertEqual(h, VtpDraftBody.hash(noSpecial, service: "VSL9"), "không tick: nháp đẩy trước tính năng này vẫn khớp")
+    }
+
+    /// Viettel Post bắt buộc HGC từ 3 triệu (giá trị hoặc thu hộ) và PQKQT từ 100kg / một cạnh 150cm.
+    func testRequiredSpecialGoodsFollowViettelPostRules() {
+        XCTAssertEqual(VtpSpecial.required(goods: 2_999_999, cod: 2_999_999, weightG: 99_999, size: (149, 20, 20)), [])
+        XCTAssertEqual(VtpSpecial.required(goods: 3_000_000, cod: 0, weightG: 1000, size: nil), ["HGC"])
+        XCTAssertEqual(VtpSpecial.required(goods: 450_000, cod: 3_500_000, weightG: 1000, size: nil), ["HGC"])
+        XCTAssertEqual(VtpSpecial.required(goods: 0, cod: 0, weightG: 100_000, size: nil), ["PQKQT"])
+        XCTAssertEqual(VtpSpecial.required(goods: 0, cod: 0, weightG: 1000, size: (20, 150, 20)), ["PQKQT"])
+
+        // Đơn 3,2 triệu: bản tóm tắt tự thêm HGC dù shop không tick, nháp gửi kèm mã đó.
+        let big = group([order("a", price: 3_200_000, ship: ShipInfo(state: "ready", pay: "cod", special: "PDVCL"))])
+        XCTAssertEqual(big.summary.special, ["HGC", "PDVCL"])
+        XCTAssertEqual(VtpDraftBody.make(big, kho: kho, place: place, service: "VSL9")["ORDER_TYPE_ADD"] as? String, "HGC,PDVCL")
+        // Đã bank đủ (thu hộ 0đ) nhưng giá trị hàng 3,2 triệu: vẫn bắt buộc.
+        let paid = group([order("a", price: 3_200_000, ship: ShipInfo(state: "ready", pay: "paid", payer: "sender"))])
+        XCTAssertEqual(paid.summary.special, ["HGC"])
+    }
+
+    func testSpecialGoodsSurviveJson() throws {
+        let s = ShipInfo(state: "ready", pay: "cod", special: "HGC,PDVCL")
+        let back = try JSONDecoder().decode(ShipInfo.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.special, "HGC,PDVCL")
+        let old = try JSONDecoder().decode(ShipInfo.self, from: Data(#"{"state":"ready"}"#.utf8))
+        XCTAssertNil(old.special, "gói từ máy chủ bản cũ không có trường này")
+    }
+
     func testStatus() {
         var ship = ShipInfo(state: "ready", pay: "cod")
         let fresh = group([order("a", ship: ship)])

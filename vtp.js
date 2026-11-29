@@ -6,9 +6,17 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { summarizeGroup, vtpAttemptOpen, VTP_EXTRAS, cleanExtras } from './public/js/vtp-export.js';
+import { summarizeGroup, vtpAttemptOpen, VTP_EXTRAS, cleanExtras, VTP_SPECIAL, cleanSpecial } from './public/js/vtp-export.js';
 
-export { vtpAttemptOpen, VTP_EXTRAS, cleanExtras };
+export { vtpAttemptOpen, VTP_EXTRAS, cleanExtras, VTP_SPECIAL, cleanSpecial };
+
+/**
+ * ORDER_SERVICE_ADD gửi API đối tác: dịch vụ cộng thêm rồi tới tính chất hàng hóa đặc biệt (Giá trị cao, Dễ vỡ…),
+ * mã cách nhau dấu phẩy. API đối tác không đọc ORDER_TYPE_ADD như trang web, nên tính chất hàng đi chung trường này.
+ */
+export function serviceAddCodes(g) {
+  return [...cleanExtras(g?.extras), ...cleanSpecial(g?.special)].join(',');
+}
 export const VTP_BASE = process.env.VTP_BASE || 'https://partner.viettelpost.vn';
 /** Hạn chờ Viettel Post trả lời một lần gọi. */
 const TIMEOUT_MS = Number(process.env.VTP_TIMEOUT_MS) || 20000;
@@ -327,7 +335,8 @@ export function checkGroupCod(orders, cod) {
 
 /**
  * Tạo một vận đơn. `g` do trình duyệt gom sẵn (cùng cách tính với file Excel):
- * { ref, receiver, phone, address, goodsName, qty, weightG, goods, cod, senderPays, note, size:[d,r,c]|null, extras:"GBH,GDK" }
+ * { ref, receiver, phone, address, goodsName, qty, weightG, goods, cod, senderPays, note, size:[d,r,c]|null, extras:"GBH,GDK",
+ *   special:"HGC,PDVCL" }
  */
 export async function vtpCreateOrder(store, userId, g, service, wards = null) {
   const conn = store.get(userId);
@@ -359,8 +368,8 @@ export async function vtpCreateOrder(store, userId, g, service, wards = null) {
     // 1: không thu hộ; 2: thu hộ tiền hàng + cước (người nhận trả); 3: thu hộ tiền hàng; 4: chỉ thu hộ cước
     ORDER_PAYMENT: g.senderPays ? 3 : 2,
     ORDER_SERVICE: service || 'VSL9',
-    // Dịch vụ cộng thêm shop tick ở bảng Duyệt đơn (Khai giá, Đồng kiểm…), mã cách nhau bằng dấu phẩy.
-    ORDER_SERVICE_ADD: cleanExtras(g.extras).join(',') || null,
+    // Dịch vụ cộng thêm shop tick ở bảng Duyệt đơn (Khai giá, Đồng kiểm…) và tính chất hàng (Giá trị cao, Dễ vỡ…).
+    ORDER_SERVICE_ADD: serviceAddCodes(g) || null,
     ORDER_NOTE: note,
     MONEY_COLLECTION: Math.max(0, Math.round(Number(g.cod) || 0)),
     EXTRA_MONEY: 0,
@@ -441,8 +450,8 @@ export async function vtpQuote(store, userId, g, service, wards = null) {
   // Cước báo giá được cộng vào COD của đơn nhỏ: hỏi với COD sai (ép về 0đ/450đ) là cước sai theo.
   if (!codOk(g.cod)) return { ok: false, error: BAD_COD };
   const base = quoteBase(s, g);
-  // Cước có cộng dịch vụ cộng thêm đã chọn: đơn nhỏ cộng đúng cước này vào thu hộ.
-  const extras = cleanExtras(g.extras).join(',');
+  // Cước có cộng dịch vụ cộng thêm và tính chất hàng đã chọn: đơn nhỏ cộng đúng cước này vào thu hộ.
+  const extras = serviceAddCodes(g);
   const [price, all] = await Promise.all([
     vtpCall(store, userId, 'POST', '/v2/order/getPriceNlp', { ...base, NATIONAL_TYPE: 1, ORDER_SERVICE: service || 'VSL9', ORDER_SERVICE_ADD: extras }),
     vtpCall(store, userId, 'POST', '/v2/order/getPriceAllNlp', { ...base, TYPE: 1 })
@@ -478,7 +487,7 @@ function quoteBase(sender, g) {
 }
 
 /**
- * Giá từng dịch vụ cộng thêm cho đúng đơn đang duyệt và gói đang chọn, KHÔNG tạo đơn: hỏi cước không dịch vụ,
+ * Giá từng dịch vụ cộng thêm và tính chất hàng hóa đặc biệt cho đúng đơn đang duyệt và gói đang chọn, KHÔNG tạo đơn: hỏi cước không dịch vụ,
  * rồi hỏi cước kèm từng mã. Giá = phần chênh (đã gồm VAT, như trang viettelpost.vn hiện).
  * Gói không nhận mã nào (Viettel Post trả lỗi, ví dụ Phát tận tay xác thực với Flashsale thỏa thuận) thì giá null.
  * Trả { ok, base, prices: { MÃ: số | null }, error }.
@@ -493,12 +502,14 @@ export async function vtpExtraPrices(store, userId, g, service) {
   const base = total(first);
   if (!Number.isFinite(base)) return { ok: false, error: why(first) };
   const prices = {};
+  // 11 dịch vụ cộng thêm và 4 tính chất hàng hóa đặc biệt, mỗi mã một lần hỏi.
+  const codes = [...VTP_EXTRAS, ...VTP_SPECIAL];
   let next = 0;
-  // 11 lần hỏi: chạy 4 lần một lúc cho nhanh mà không dồn Viettel Post.
+  // Chạy 4 lần một lúc cho nhanh mà không dồn Viettel Post.
   await Promise.all(
     Array.from({ length: 4 }, async () => {
-      while (next < VTP_EXTRAS.length) {
-        const code = VTP_EXTRAS[next++];
+      while (next < codes.length) {
+        const code = codes[next++];
         const r = await vtpCall(store, userId, 'POST', '/v2/order/getPriceNlp', { ...body, ORDER_SERVICE_ADD: code });
         const t = total(r);
         prices[code] = Number.isFinite(t) ? Math.round(t - base) : null;
