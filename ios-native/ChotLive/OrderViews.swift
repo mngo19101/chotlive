@@ -501,10 +501,11 @@ struct OrderDetailView: View {
         let cod = showCod ? VtpTrack.editedCod(mates).flatMap { $0 == goods ? nil : $0 } : nil
         var rows: [ProductRow] = []
         for m in mates { for it in m.items { rows.append(ProductRow(order: m, index: rows.count + 1, item: it)) } }
+        let all = rows
         return VStack(alignment: .leading, spacing: 0) {
             T(mates.count > 1 ? "Sản phẩm (\(mates.reduce(0) { $0 + $1.productCount })) · gộp \(mates.count) đơn"
                               : "Sản phẩm (\(o.productCount))", 14, .bold).padding(.bottom, 3)
-            ForEach(rows) { r in
+            ForEach(all) { r in
                 if mates.count > 1, r.order.items.first?.id == r.item.id {
                     HStack(spacing: 6) {
                         T("Đơn \(dayMonth(r.order.lastTs)) · \(timeText(r.order.lastTs))", 12, .bold,
@@ -515,21 +516,26 @@ struct OrderDetailView: View {
                     }
                     .padding(.top, r.index > 1 ? 10 : 4)
                     .padding(.bottom, 2)
-                } else if r.index > 1 {
+                } else if r.index > 1 && r.item.price > 0 && all[r.index - 2].item.price > 0 {
+                    // Món chưa có giá đã có khung viền đỏ riêng, không cần thêm vạch ngăn.
                     HairLine()
                 }
-                HStack(spacing: 11) {
-                    T("\(r.index)", 11, .bold, Theme.muted)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Theme.field))
-                    T(r.item.productLabel, 14, .bold).lineLimit(1)
-                    T("\(r.item.qty) × \(money(r.item.price))", 12, .medium, Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
-                    // Giờ khách bình luận chốt mã này.
-                    T(timeText(r.item.ts), 12, .semibold, Theme.muted).fixedSize()
-                    T(money(r.item.lineTotal), 14, .bold).lineLimit(1).fixedSize()
+                if r.item.price <= 0 {
+                    unpricedRow(r)
+                } else {
+                    HStack(spacing: 11) {
+                        T("\(r.index)", 11, .bold, Theme.muted)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Theme.field))
+                        T(r.item.productLabel, 14, .bold).lineLimit(1)
+                        T("\(r.item.qty) × \(money(r.item.price))", 12, .medium, Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
+                        // Giờ khách bình luận chốt mã này.
+                        T(timeText(r.item.ts), 12, .semibold, Theme.muted).fixedSize()
+                        T(money(r.item.lineTotal), 14, .bold).lineLimit(1).fixedSize()
+                    }
+                    .frame(height: 42)
                 }
-                .frame(height: 42)
             }
             if let cod {
                 EditedCodTotal(goodsLabel: "Tiền hàng", goods: goods, codLabel: "Thu hộ (COD)", cod: cod,
@@ -545,11 +551,52 @@ struct OrderDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.peachSoft))
                 .padding(.top, 7)
             }
+            let missing = all.filter { $0.item.price <= 0 }.count
+            if missing > 0 {
+                T("Còn \(missing) món chưa có giá, tổng tiền chưa đủ.", 12, .semibold, Theme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 7)
+            }
         }
         .padding(.horizontal, 15)
         .padding(.top, 14)
         .padding(.bottom, 15)
         .cardStyle(20)
+    }
+
+    /// Món chưa có giá (đơn 0 ₫, tem in ra không có giá): viền đỏ, nút Nhập giá mở màn sửa đơn.
+    private func unpricedRow(_ r: ProductRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 11) {
+                T("\(r.index)", 11, .bold, Theme.red)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Theme.redSoft))
+                T(r.item.productLabel, 14, .bold).lineLimit(1)
+                Spacer(minLength: 4)
+                T(timeText(r.item.ts), 12, .semibold, Theme.muted).fixedSize()
+                T(money(r.item.lineTotal), 14, .bold, Theme.red).lineLimit(1).fixedSize()
+            }
+            HStack(spacing: 6) {
+                Icon(name: .tag, size: 14, weight: 2.3, color: Theme.red)
+                T("Chưa có giá", 12, .semibold, Theme.red)
+                Spacer(minLength: 6)
+                Button { ui.push(.orderEdit(r.order.id)) } label: {
+                    T("Nhập giá", 12.5, .bold, Theme.red)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.redSoft))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 33)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.red, lineWidth: 2)
+        )
+        .padding(.vertical, 4)
     }
 
     /// Các đơn chưa gửi khác của khách (đơn gom ngày trước…): xem nhanh và gộp đơn này vào chung một vận đơn.

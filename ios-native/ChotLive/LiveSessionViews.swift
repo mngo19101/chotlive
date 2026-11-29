@@ -372,6 +372,19 @@ struct SessionDetailView: View {
         return Calendar.current.isDate(customer.firstTs, inSameDayAs: session.start)
     }
 
+    /// Món đã lưu từ bình luận này mà chưa có giá (đơn 0 ₫, tem in ra không có dòng giá).
+    private func unpricedItem(of c: LiveComment, owner: Customer?) -> OrderItem? {
+        owner?.items.first { ($0.commentId ?? $0.id) == c.id && $0.price <= 0 }
+    }
+
+    /// "Nhập giá": mở màn sửa đơn chứa món đó.
+    private func enterPrice(_ it: OrderItem, owner: Customer) -> () -> Void {
+        {
+            guard let o = store.orders(of: owner).first(where: { $0.items.contains { $0.id == it.id } }) else { return }
+            ui.push(.orderEdit(o.id))
+        }
+    }
+
     /// Ấn tên khách để mở hồ sơ; khách chưa mua lần nào thì không có hồ sơ để mở.
     private func openCustomer(_ owner: Customer?) -> (() -> Void)? {
         guard let cu = owner, !cu.items.isEmpty else { return nil }
@@ -432,9 +445,12 @@ struct SessionDetailView: View {
                             ForEach(shown) { c in
                                 let owner = customer(of: c, in: map)
                                 let open = expandedId == c.id
+                                let unpriced = closingIds.contains(c.id) ? unpricedItem(of: c, owner: owner) : nil
                                 CommentRow(c: c, closing: closingIds.contains(c.id), customer: owner, isNew: isNew(owner),
                                            expanded: open,
                                            printedItems: open ? store.printedItems(of: c, sessionId: sessionId) : [],
+                                           unpriced: unpriced,
+                                           onEnterPrice: unpriced.flatMap { it in owner.map { enterPrice(it, owner: $0) } },
                                            onToggle: {
                                                withAnimation(.easeOut(duration: 0.2)) { expandedId = open ? nil : c.id }
                                            },
@@ -717,6 +733,9 @@ struct CommentRow: View {
     var expanded = false
     /// Món đã in của khách này trong phiên, mới nhất trước.
     var printedItems: [OrderItem] = []
+    /// Món của bình luận này đã lưu mà chưa có giá: thẻ viền đỏ, có dòng nhắc và nút Nhập giá.
+    var unpriced: OrderItem? = nil
+    var onEnterPrice: (() -> Void)? = nil
     var onToggle: (() -> Void)? = nil
     var onRemove: ((OrderItem) -> Void)? = nil
     /// Ấn vào tên khách: mở hồ sơ khách. nil = khách chưa mua lần nào, ấn tên thì sổ ra như ấn chỗ khác.
@@ -726,9 +745,42 @@ struct CommentRow: View {
     var body: some View {
         VStack(spacing: 0) {
             main
+            if let it = unpriced { noPriceLine(it) }
             if expanded { drawer }
         }
         .cardStyle(20, fill: closing ? Theme.peachRow : Theme.card, border: expanded ? Theme.orange : (closing ? Theme.peachLine : Theme.line))
+        // Đã chốt mà chưa có giá: viền đỏ dày bao cả thẻ để lướt live là thấy ngay.
+        .overlay {
+            if unpriced != nil {
+                RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.red, lineWidth: 2)
+            }
+        }
+    }
+
+    /// "Đã in · tem không có giá · đơn 0 ₫   Nhập giá ›"
+    private func noPriceLine(_ it: OrderItem) -> some View {
+        HStack(spacing: 6) {
+            Icon(name: .tag, size: 14, weight: 2.3, color: Theme.red)
+            T(it.printed ? "Đã in · tem không có giá · đơn 0 ₫" : "Chưa có giá · đơn 0 ₫", 12, .semibold, Theme.red)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Spacer(minLength: 6)
+            if let onEnterPrice {
+                Button(action: onEnterPrice) {
+                    T("Nhập giá ›", 12.5, .bold, Theme.red)
+                        .fixedSize()
+                        .frame(height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.leading, Self.drawerLead)
+        .padding(.trailing, 13)
+        .padding(.top, 3)
+        .padding(.bottom, 4)
+        .overlay(alignment: .top) {
+            DashLine().stroke(Theme.red.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])).frame(height: 1)
+        }
     }
 
     private var main: some View {
