@@ -150,16 +150,13 @@ struct TabsContainer: View {
 }
 
 /// Thanh tab theo mẫu, nhãn một dòng.
-/// Khoảng trống giữa các nhãn bằng nhau và bằng lề hai bên (chia theo bề rộng chữ, không chia cột đều),
-/// nên tab không bị hở xa hơn tab bên cạnh. Nhãn "Tài khoản" (thay "Tôi") dài ngang các nhãn khác nên biểu tượng cũng gần cách đều.
+/// Khoảng trống giữa các nhãn bằng nhau và bằng lề hai bên (chia theo bề rộng chữ, không chia cột đều).
+/// Nhãn "Tài khoản" (thay "Tôi") dài ngang các nhãn khác nên biểu tượng cũng gần cách đều.
 struct TabBar: View {
     @Binding var selection: AppTab
-    /// Đệm hai bên mỗi tab để vùng bấm rộng hơn chữ; cùng một số ở lề ngoài nên lề vẫn bằng khoảng giữa.
-    private let hitPad: CGFloat = 10
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
+        EvenGapLayout {
             ForEach(AppTab.allCases, id: \.self) { t in
                 let active = selection == t
                 Button { selection = t } label: {
@@ -173,15 +170,12 @@ struct TabBar: View {
                             .lineSpacing(0.5)
                             .fixedSize()
                     }
-                    .padding(.horizontal, hitPad)
-                    .frame(maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, hitPad)
         .padding(.top, 4.5)
         .frame(height: 64.5)
         // Chừa 17pt (máy có thanh vuốt home 34pt) để nhãn cách thanh vuốt ~14pt.
@@ -191,6 +185,28 @@ struct TabBar: View {
                 .overlay(Rectangle().fill(Theme.line).frame(height: 1), alignment: .top)
                 .ignoresSafeArea(.container, edges: .bottom)
         )
+    }
+}
+
+/// Xếp các tab sao cho khe giữa các nhãn bằng nhau và bằng lề hai bên.
+/// Mỗi tab được giao cả nửa khe hai bên, nên bấm vào khe vẫn trúng tab gần nhất (không có chỗ chết).
+struct EvenGapLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let width = proposal.width ?? ideal.reduce(0) { $0 + $1.width }
+        let height = proposal.height ?? (ideal.map(\.height).max() ?? 0)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let gap = max((bounds.width - widths.reduce(0, +)) / CGFloat(subviews.count + 1), 0)
+        var x = bounds.minX + gap
+        for (view, w) in zip(subviews, widths) {
+            let slot = ProposedViewSize(width: w + gap, height: bounds.height)
+            view.place(at: CGPoint(x: x + w / 2, y: bounds.midY), anchor: .center, proposal: slot)
+            x += w + gap
+        }
     }
 }
 
