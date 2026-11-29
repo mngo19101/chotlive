@@ -248,11 +248,21 @@ final class AppUI: ObservableObject {
         }
     }
 
+    /// Chạy một lần khi bảng đang mở bị đóng bằng bất kỳ cách nào (nút X, Quay lại, kéo xuống, chạm nền).
+    /// Bảng khác mở thay chỗ thì bỏ. Ví dụ: đóng "Sửa hàng & tiền" là về lại bảng Soát chi tiết.
+    var onSheetClosed: (@MainActor () -> Void)?
+
     func present<V: View>(dim: Double = 0.45, @ViewBuilder _ content: () -> V) {
+        onSheetClosed = nil
         sheet = SheetItem(dim: dim, content: AnyView(content()))
     }
 
-    func dismissSheet() { sheet = nil }
+    func dismissSheet() {
+        let after = onSheetClosed
+        onSheetClosed = nil
+        sheet = nil
+        after?()
+    }
 
     /// Hiện thông báo nếu có nội dung.
     func notify(_ message: String?) { if let message { alert = message } }

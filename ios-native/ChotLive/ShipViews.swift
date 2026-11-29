@@ -320,7 +320,10 @@ struct ShipReviewSheet: View {
         }
         .clipped()
         .frame(height: Metrics.sheetHeight(top: UIScreen.main.bounds.height * 0.14))
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            reopenDraftOnClose()
+        }
     }
 
     private var reviewBody: some View {
@@ -406,6 +409,8 @@ struct ShipReviewSheet: View {
         ReviewResume.forms[orderId] = snapshot
         let id = orderId, ids = draftIds, app = ui
         ui.resumeAfterPop { app.present(dim: 0.42) { ShipReviewSheet(orderId: id, draftIds: ids) } }
+        // Sang trang sửa địa chỉ: không bật bảng Soát lên đè; sửa xong bảng này tự mở lại.
+        ui.onSheetClosed = nil
         ui.dismissSheet()
         ui.push(.addressEdit(customerId))
     }
@@ -445,10 +450,24 @@ struct ShipReviewSheet: View {
     /// Quay lại tab Chờ gửi (danh sách nháp nằm ngay trong tab); `open` thì mở thẳng nháp của khách này.
     private func backToDraft(open: Bool) {
         let customerId = focus?.customer.id
+        ui.onSheetClosed = nil
         ui.dismissSheet()
         ui.tab = .orders
         ui.ordersFilter = 2
         if open { ui.draftDetail = customerId }
+    }
+
+    /// Mở từ Soát chi tiết: đóng bảng này kiểu gì (kéo xuống, chạm nền...) cũng về lại bảng Soát của khách đó,
+    /// miễn khách còn ở Chờ gửi.
+    private func reopenDraftOnClose() {
+        guard draftIds != nil, let customerId = focus?.customer.id else { return }
+        let app = ui, data = store
+        ui.onSheetClosed = {
+            guard data.readyGroups().contains(where: { $0.id == customerId }) else { return }
+            app.tab = .orders
+            app.ordersFilter = 2
+            app.draftDetail = customerId
+        }
     }
 
     /// Mỗi lần mở bảng hay đổi lựa chọn, COD quay về số tự cộng.
@@ -750,8 +769,8 @@ struct ShipReviewSheet: View {
                 }
             } else {
                 if draftIds != nil {
-                    // Mở từ nháp vận đơn: không để "Gom sau" ở đây (bấm nhầm là nháp biến mất), chỉ quay lại danh sách nháp.
-                    OutlineButton(title: "Quay lại", height: 52) { backToDraft(open: false) }
+                    // Mở từ nháp vận đơn: không để "Gom sau" ở đây (bấm nhầm là nháp biến mất), chỉ quay lại bảng Soát.
+                    OutlineButton(title: "Quay lại", height: 52) { backToDraft(open: true) }
                         .frame(maxWidth: .infinity)
                 } else {
                     OutlineButton(title: "Gom sau", height: 52) { apply(.hold) }
