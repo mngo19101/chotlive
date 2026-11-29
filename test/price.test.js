@@ -123,6 +123,10 @@ test('chữ dính liền số là mã, "x2" sau giá là số lượng, 1500 là
   assert.equal(info('chốt m39').productName, 'M39');
   // Ô tiền (thu hộ, cọc) vẫn đọc số thuần là đồng.
   assert.equal(parseMoneyInput('1500'), 1500);
+  // Ô nhập giá tay: "1500" là 1.500đ, "150" vẫn là 150.000đ.
+  assert.equal(price.parsePriceInput('1500', 1000), 1500);
+  assert.equal(price.parsePriceInput('9999', 1000), 9999);
+  assert.equal(price.parsePriceInput('150', 1000), 150000);
 });
 
 test('BL-14a: ô sửa giá món đọc giá như ô Tạo đơn (nhân hệ số, nhận k, nhóm nghìn)', () => {

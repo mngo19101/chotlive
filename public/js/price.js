@@ -86,7 +86,8 @@ const folded = (text) => maskPhones(stripAccents(String(text || '').toLowerCase(
  * Giống PriceParser.tokens của app iPhone và Android.
  */
 function priceTokens(s, opts = {}) {
-  const { multiplier = 1000, minPrice = 1, maxPrice = 50000000 } = opts;
+  // wholeFrom: số thuần từ mức này trở lên là đồng. Bình luận 10.000 ("1500" = 1,5 triệu), ô nhập giá tay 1.000 ("1500" = 1.500đ).
+  const { multiplier = 1000, minPrice = 1, maxPrice = 50000000, wholeFrom = 10000 } = opts;
   const found = [];
   for (const m of s.matchAll(RE)) {
     const [rawMatch, rawNum, unit = '', trail = ''] = m;
@@ -111,8 +112,8 @@ function priceTokens(s, opts = {}) {
       v = n * 1_000_000 + (trail ? Number('0.' + trail) * 1_000_000 : 0);
     } else {
       if (trail) continue;
-      // Số thuần dưới 10.000 là nghìn: "150" = 150k, "1500" = "1.500" = 1,5 triệu.
-      v = n >= 10000 ? n : n * multiplier;
+      // Trong bình luận số thuần dưới 10.000 là nghìn: "150" = 150k, "1500" = "1.500" = 1,5 triệu.
+      v = n >= wholeFrom ? n : n * multiplier;
     }
     v = Math.round(v);
     if (v < minPrice || v > maxPrice) continue;
@@ -161,10 +162,10 @@ export function isOnlyCodes(text, opts = {}) {
   return rest.replace(CODE_FILLERS, '') === '';
 }
 
-/** Giá nhập tay */
+/** Giá nhập tay: "150" = 150.000đ, nhưng "1500" = 1.500đ (khác bình luận, nơi "1500" là 1,5 triệu). */
 export function parsePriceInput(text, multiplier = 1000) {
   if (text === '' || text == null) return 0;
-  const v = parsePrice(String(text), { multiplier, minPrice: 1, maxPrice: 1e12 });
+  const v = parsePrice(String(text), { multiplier, minPrice: 1, maxPrice: 1e12, wholeFrom: 1000 });
   return v ?? 0;
 }
 
