@@ -13,6 +13,13 @@ test('"L40" (lấy 40) là giá 40.000, "sl40"/"xl40" thì không', () => {
   for (const text of ['L40', 'L 40', 'L40, L50']) assert.equal(isOnlyCodes(text), true, text);
 });
 
+test('số lượng ngay sau giá không làm mất giá: "L40 2 cái" vẫn là 40.000', () => {
+  for (const [text, v] of [['L40 2 cái', 40000], ['L40 2', 40000], ['150 2 cái', 150000], ['chốt 150 2 cái', 150000], ['2 150', 150000],
+    // Phần lẻ sau "tr", "triệu", "củ" vẫn đọc như cũ.
+    ['1tr2', 1200000], ['1tr 2', 1200000], ['1 triệu 2', 1200000], ['1 tr 2', 1200000], ['1 củ 5', 1500000], ['1tr 2 cái', 1000000]])
+    assert.equal(parsePrice(text), v, text);
+});
+
 test('chỉ ghi mã mới tính là chốt đơn, có số thôi thì không', () => {
   for (const text of ['280', 'mã 150, 180', '150k', 'Mã 120 và 180']) assert.equal(isOnlyCodes(text), true, text);
   for (const text of ['Mã 130 giá sao', '35 tuổi', 'Cho em xem mã 25 với', '0905123456', 'sz 38 mã 250', '', 'hello'])

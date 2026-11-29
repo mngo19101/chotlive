@@ -41,6 +41,14 @@ class PriceParserTest {
         assertEquals(listOf("L40"), PriceParser.segments("L40").filter { it.isCode }.map { it.text })
     }
 
+    /** Số lượng ngay sau giá không làm mất giá; phần lẻ sau "tr", "triệu", "củ" vẫn đọc như cũ. */
+    @Test
+    fun quantityAfterPriceKeepsThePrice() {
+        for ((text, price) in listOf("L40 2 cái" to 40000, "L40 2" to 40000, "150 2 cái" to 150000, "chốt 150 2 cái" to 150000, "2 150" to 150000,
+                "1tr2" to 1200000, "1tr 2" to 1200000, "1 triệu 2" to 1200000, "1 tr 2" to 1200000, "1 củ 5" to 1500000, "1tr 2 cái" to 1000000))
+            assertEquals(text, price, PriceParser.parse(text))
+    }
+
     @Test
     fun matchesWebParser() {
         for ((text, price) in web) assertEquals(text, price, PriceParser.parse(text))

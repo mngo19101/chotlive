@@ -38,6 +38,14 @@ final class PriceParserTests: XCTestCase {
         XCTAssertEqual(PriceParser.segments("L40").filter(\.isCode).map(\.text), ["L40"])
     }
 
+    /// Số lượng ngay sau giá không làm mất giá; phần lẻ sau "tr", "triệu", "củ" vẫn đọc như cũ.
+    func testQuantityAfterPriceKeepsThePrice() {
+        let cases: [(String, Int)] = [("L40 2 cái", 40000), ("L40 2", 40000), ("150 2 cái", 150000), ("chốt 150 2 cái", 150000), ("2 150", 150000),
+                                      ("1tr2", 1_200_000), ("1tr 2", 1_200_000), ("1 triệu 2", 1_200_000), ("1 tr 2", 1_200_000),
+                                      ("1 củ 5", 1_500_000), ("1tr 2 cái", 1_000_000)]
+        for (text, price) in cases { XCTAssertEqual(PriceParser.parse(text), price, text) }
+    }
+
     func testPhoneIsNotOnlyCodes() {
         for text in ["0912 345 678", "0912.345.678", "150 0912 345 678"] { XCTAssertFalse(PriceParser.isOnlyCodes(text), text) }
         XCTAssertTrue(PriceParser.isOnlyCodes("mã 150"))
