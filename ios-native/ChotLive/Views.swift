@@ -149,33 +149,41 @@ struct TabsContainer: View {
     }
 }
 
-/// Thanh tab theo mẫu: 5 cột đều, nhãn một dòng.
+/// Thanh tab theo mẫu, nhãn một dòng.
+/// Khoảng trống giữa các nhãn bằng nhau và bằng lề hai bên (chia theo bề rộng chữ, không chia cột đều),
+/// nên nhãn ngắn như "Tôi" không bị hở xa hơn "Đơn hàng".
 struct TabBar: View {
     @Binding var selection: AppTab
+    /// Đệm hai bên mỗi tab để vùng bấm rộng hơn chữ; cùng một số ở lề ngoài nên lề vẫn bằng khoảng giữa.
+    private let hitPad: CGFloat = 10
 
     var body: some View {
         HStack(spacing: 0) {
+            Spacer(minLength: 0)
             ForEach(AppTab.allCases, id: \.self) { t in
                 let active = selection == t
                 Button { selection = t } label: {
-                    VStack(spacing: 3.5) {
-                        Icon(name: t.icon, size: 23, color: active ? Theme.accent : Theme.muted)
-                        T(t.title, 12, .semibold, active ? Theme.accent : Theme.muted)
+                    // Máy có thanh vuốt home: chữ cách thanh vuốt ~14pt, đáy biểu tượng ~34pt.
+                    VStack(spacing: 4.6) {
+                        Icon(name: t.icon, size: 21.85, color: active ? Theme.accent : Theme.muted)
+                        T(t.title, 11.4, .semibold, active ? Theme.accent : Theme.muted)
                             .multilineTextAlignment(.center)
                             .lineSpacing(0.5)
                             .fixedSize()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, hitPad)
+                    .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, hitPad)
         .padding(.top, 4.5)
         .frame(height: 64.5)
-        // Chừa 22pt (máy có thanh vuốt home 34pt) để nhãn không sát thanh vuốt.
-        .padding(.bottom, max(Metrics.safeBottom - 12, 0))
+        // Chừa 17pt (máy có thanh vuốt home 34pt) để nhãn cách thanh vuốt ~14pt.
+        .padding(.bottom, max(Metrics.safeBottom - 17, 0))
         .background(
             Theme.tabBar
                 .overlay(Rectangle().fill(Theme.line).frame(height: 1), alignment: .top)
