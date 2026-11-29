@@ -162,7 +162,7 @@ enum AppTab: Int, CaseIterable {
         case .comments: return "Bình luận"
         case .customers: return "Khách hàng"
         case .orders: return "Đơn hàng"
-        case .me: return "Tôi"
+        case .me: return "Tài khoản"
         }
     }
 

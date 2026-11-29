@@ -151,7 +151,7 @@ struct TabsContainer: View {
 
 /// Thanh tab theo mẫu, nhãn một dòng.
 /// Khoảng trống giữa các nhãn bằng nhau và bằng lề hai bên (chia theo bề rộng chữ, không chia cột đều),
-/// nên nhãn ngắn như "Tôi" không bị hở xa hơn "Đơn hàng".
+/// nên tab không bị hở xa hơn tab bên cạnh. Nhãn "Tài khoản" (thay "Tôi") dài ngang các nhãn khác nên biểu tượng cũng gần cách đều.
 struct TabBar: View {
     @Binding var selection: AppTab
     /// Đệm hai bên mỗi tab để vùng bấm rộng hơn chữ; cùng một số ở lề ngoài nên lề vẫn bằng khoảng giữa.
@@ -165,7 +165,7 @@ struct TabBar: View {
                 Button { selection = t } label: {
                     // Máy có thanh vuốt home: chữ cách thanh vuốt ~14pt, đáy biểu tượng ~34pt.
                     VStack(spacing: 4.6) {
-                        // Bề rộng tab theo chữ, không theo biểu tượng: "Tôi" ngắn hơn biểu tượng nên trước đây hở rộng hơn.
+                        // Bề rộng tab theo chữ, không theo biểu tượng.
                         Icon(name: t.icon, size: 21.85, color: active ? Theme.accent : Theme.muted)
                             .frame(width: 0)
                         T(t.title, 11.4, .semibold, active ? Theme.accent : Theme.muted)
