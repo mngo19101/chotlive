@@ -165,7 +165,9 @@ struct TabBar: View {
                 Button { selection = t } label: {
                     // Máy có thanh vuốt home: chữ cách thanh vuốt ~14pt, đáy biểu tượng ~34pt.
                     VStack(spacing: 4.6) {
+                        // Bề rộng tab theo chữ, không theo biểu tượng: "Tôi" ngắn hơn biểu tượng nên trước đây hở rộng hơn.
                         Icon(name: t.icon, size: 21.85, color: active ? Theme.accent : Theme.muted)
+                            .frame(width: 0)
                         T(t.title, 11.4, .semibold, active ? Theme.accent : Theme.muted)
                             .multilineTextAlignment(.center)
                             .lineSpacing(0.5)
