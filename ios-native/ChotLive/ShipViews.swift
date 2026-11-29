@@ -1220,10 +1220,14 @@ struct VtpExportSheet: View {
     /// Đang xoá nháp trên Viettel Post (một khách hoặc nhiều khách).
     @State private var deletingDrafts = false
 
+    /// Bảng trượt lên từ tab Chờ gửi chỉ để soát một khách (giống bảng Duyệt đơn); đóng là về lại tab.
+    let asSheet: Bool
+
     /// `openDetail`: mở thẳng nháp của khách này (dùng khi vừa sửa Hàng & tiền xong).
-    init(openDetail: String? = nil, embedded: Bool = false, search: String = "", baseGroups: [Vtp.Group]? = nil) {
+    init(openDetail: String? = nil, embedded: Bool = false, asSheet: Bool = false, search: String = "", baseGroups: [Vtp.Group]? = nil) {
         _detailId = State(initialValue: openDetail)
         self.embedded = embedded
+        self.asSheet = asSheet
         self.search = search
         self.baseGroups = baseGroups
     }
@@ -1294,11 +1298,19 @@ struct VtpExportSheet: View {
                 VtpResultView(groups: result.groups, results: result.results, onDone: embedded ? { self.result = nil } : nil)
             } else if let id = detailId, let g = all.first(where: { $0.id == id }) {
                 detailView(g)
+            } else if asSheet {
+                // Khách vừa rời Chờ gửi (đã lên vận đơn ở chỗ khác, bị huỷ...): không hiện cả danh sách trong bảng này.
+                VStack(spacing: 0) {
+                    HStack { Spacer(); SheetClose() }.padding(.horizontal, Metrics.gutter)
+                    Spacer()
+                    T("Khách này không còn ở Chờ gửi.", 14, .medium, Theme.muted)
+                    Spacer()
+                }
             } else {
                 picker(all: all)
             }
         }
-        .frame(height: embedded ? nil : Metrics.sheetHeight(top: UIScreen.main.bounds.height * 0.12))
+        .frame(height: embedded ? nil : Metrics.sheetHeight(top: UIScreen.main.bounds.height * (asSheet ? 0.14 : 0.12)))
         .frame(maxHeight: embedded ? .infinity : nil)
         .onAppear {
             takeDetailRequest()
@@ -1306,6 +1318,7 @@ struct VtpExportSheet: View {
         }
         .onChange(of: ui.draftDetail) { _ in takeDetailRequest() }
         .onChange(of: client.currentAccountKey) { _ in
+            if asSheet { ui.dismissSheet() }
             detailId = nil
             result = nil
             selected = []
@@ -1318,8 +1331,17 @@ struct VtpExportSheet: View {
     /// Vừa sửa Hàng & tiền xong (bảng Duyệt đơn): mở lại đúng nháp của khách đó.
     private func takeDetailRequest() {
         guard embedded, let id = ui.draftDetail else { return }
-        detailId = id
         ui.draftDetail = nil
+        presentDetail(id)
+    }
+
+    /// Soát chi tiết một khách. Trong tab Chờ gửi: bật bảng trượt lên như Duyệt đơn, danh sách vẫn nằm dưới.
+    private func openDetail(_ id: String) {
+        if embedded { presentDetail(id) } else { detailId = id }
+    }
+
+    private func presentDetail(_ id: String) {
+        ui.present(dim: 0.42) { VtpExportSheet(openDetail: id, asSheet: true) }
     }
 
     private var quoteKey: String {
@@ -1398,6 +1420,8 @@ struct VtpExportSheet: View {
         let parsed = q?.parsed ?? ""
         let mismatch = q?.addrOk == false
         let feeOk = q?.ok == true
+        // Soát từ tab Chờ gửi (nằm trong tab hoặc bảng trượt lên): có khung nháp VTP và nút như thanh dưới của tab.
+        let inTab = embedded || asSheet
         return VStack(spacing: 0) {
             HStack(alignment: .top) {
                 T("Nháp · \(name)", 20, .heavy, Theme.ink, track: -0.3).lineLimit(1).minimumScaleFactor(0.8)
@@ -1416,12 +1440,17 @@ struct VtpExportSheet: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 10) {
-                    if embedded { draftBox(g) }
+                    if inTab { draftBox(g) }
                     detailBox("NGƯỜI NHẬN") {
                         HStack(alignment: .firstTextBaseline) {
                             T(name, 16, .bold).lineLimit(1)
                             Spacer(minLength: 8)
                             Button {
+                                // Sửa xong (Lưu hoặc quay lại) thì bật lại bảng soát của khách này.
+                                if asSheet {
+                                    let id = g.id, app = ui
+                                    ui.resumeAfterPop { app.present(dim: 0.42) { VtpExportSheet(openDetail: id, asSheet: true) } }
+                                }
                                 ui.dismissSheet()
                                 ui.push(.addressEdit(g.customer.id))
                             } label: { T("Sửa", 13, .bold, Theme.accent) }
@@ -1496,18 +1525,20 @@ struct VtpExportSheet: View {
             let detailBtnH: CGFloat = embedded ? 44 : 52
             let detailFont: CGFloat = embedded ? 14.5 : 15
             HStack(spacing: 10) {
-                OutlineButton(title: embedded ? "Quay lại" : "Để nháp", height: detailBtnH) { detailId = nil }
+                OutlineButton(title: inTab ? "Quay lại" : "Để nháp", height: detailBtnH) {
+                    if asSheet { ui.dismissSheet() } else { detailId = nil }
+                }
                     .frame(width: (Metrics.screenWidth - 50) / 3)
                 let hasPushedDraft: Bool = {
                     if case .pushed = VtpDraftBody.status(g, service: service) { return true }
                     return false
                 }()
-                if api || !embedded || (hasPushedDraft && vtpDrafts.anyLoggedIn) {
+                if api || !inTab || (hasPushedDraft && vtpDrafts.anyLoggedIn) {
                     let btnTitle = sending
                         ? (hasPushedDraft ? "Đang duyệt nháp…" : "Đang tạo vận đơn…")
                         : busy ? "Đang tính cước…"
                         : hasPushedDraft ? "Duyệt nháp lên đơn"
-                        : (embedded ? "Lên vận đơn" : "Tạo vận đơn này")
+                        : (inTab ? "Lên vận đơn" : "Tạo vận đơn này")
                     PrimaryButton(title: btnTitle,
                                   icon: .truck, fontSize: detailFont, height: detailBtnH, enabled: !g.isBad && !sending && !busy) {
                         create([g])
@@ -1700,7 +1731,7 @@ struct VtpExportSheet: View {
                         HStack(alignment: .firstTextBaseline) {
                             if api { T(feeText(g), 12.5, .bold, Theme.ink).lineLimit(1).minimumScaleFactor(0.8) }
                             Spacer(minLength: 8)
-                            Button { detailId = g.id } label: {
+                            Button { openDetail(g.id) } label: {
                                 T("Soát chi tiết ›", 12.5, .bold, Theme.accent).fixedSize()
                             }
                             .buttonStyle(.plain)
@@ -1712,7 +1743,7 @@ struct VtpExportSheet: View {
                             HStack(alignment: .firstTextBaseline) {
                                 if api { T(feeText(g), 12.5, .bold, Theme.ink).lineLimit(1).minimumScaleFactor(0.8) }
                                 Spacer(minLength: 8)
-                                Button { detailId = g.id } label: {
+                                Button { openDetail(g.id) } label: {
                                     T("Soát chi tiết ›", 12.5, .bold, Theme.accent).fixedSize()
                                 }
                                 .buttonStyle(.plain)
