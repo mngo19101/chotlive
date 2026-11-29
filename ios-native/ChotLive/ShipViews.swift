@@ -205,8 +205,8 @@ struct ShipReviewSheet: View {
     @AppStorage(Vtp.goodsNameKey) private var goodsSetting = Vtp.defaultGoodsName
     @State private var goodsText = ""
     @EnvironmentObject var vtpDrafts: VtpDraftHub
-    /// Dịch vụ cộng thêm và ghi chú vận đơn, chọn trong bảng con giống trang tạo đơn viettelpost.vn.
-    private enum Picker { case extras, notes }
+    /// Dịch vụ cộng thêm, tính chất hàng hóa đặc biệt và ghi chú vận đơn, chọn trong bảng con giống trang tạo đơn viettelpost.vn.
+    private enum Picker { case extras, special, notes }
     @State private var picker: Picker?
     @State private var extras: [String] = []
     /// Tính chất hàng hóa đặc biệt shop tự tick (không gồm mã Viettel Post bắt buộc, xem `requiredSpecial`).
@@ -309,6 +309,7 @@ struct ShipReviewSheet: View {
                 Group {
                     switch p {
                     case .extras: extrasPicker
+                    case .special: specialPicker
                     case .notes: notesPicker
                     }
                 }
@@ -628,8 +629,6 @@ struct ShipReviewSheet: View {
                     .frame(height: 44)
                     .cardStyle(12)
             }
-            // Chưa kết nối Viettel Post thì không tạo vận đơn: không cần tính chất hàng.
-            if !shipsDirect { specialRow }
             if needsSize {
                 VStack(alignment: .leading, spacing: 6) {
                     fieldLabel("Kích thước ") + T("*", 13, .bold, Theme.red)
@@ -672,9 +671,10 @@ struct ShipReviewSheet: View {
                     forcedSenderWarning(t)
                 }
             }
-            // Chưa kết nối Viettel Post thì không tạo vận đơn: không cần dịch vụ cộng thêm hay ghi chú vận đơn.
+            // Chưa kết nối Viettel Post thì không tạo vận đơn: không cần dịch vụ cộng thêm, tính chất hàng hay ghi chú vận đơn.
             if !shipsDirect {
                 extrasRow
+                specialRow
                 noteRow
             }
         }
@@ -942,29 +942,82 @@ extension ShipReviewSheet {
         return sum
     }
 
+    /// Một dòng gọn như "Dịch vụ cộng thêm": bấm vào mở bảng con để tick.
     fileprivate var specialRow: some View {
         let need = requiredSpecial
+        let on = VtpSpecial.clean(special + need)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                T("Tính chất hàng hóa đặc biệt", 12, .semibold, Theme.muted)
-                Spacer()
-                if pricesLoading {
-                    ProgressView().scaleEffect(0.7)
-                } else if let total = specialTotal, total > 0 {
-                    T("+" + money(total), 13, .bold, Theme.orange)
+            T("Tính chất hàng hóa đặc biệt", 12, .semibold, Theme.muted)
+            Button { openSpecial() } label: {
+                HStack(spacing: 12) {
+                    Icon(name: .tag, size: 15, weight: 2.3, color: Theme.orange)
+                        .frame(width: 32, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.orange.opacity(0.12)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        T(on.isEmpty ? "Chưa chọn" : "\(on.count) tính chất", 15, .bold, on.isEmpty ? Theme.muted : Theme.ink)
+                        if !on.isEmpty {
+                            T(VtpSpecial.names(on), 12, .medium, Theme.muted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    if let total = specialTotal, total > 0 {
+                        T("+" + money(total), 14, .bold, Theme.orange).fixedSize()
+                    }
+                    Icon(name: .chevronRight, size: 14, weight: 2.4, color: Theme.faint)
                 }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 54)
+                .contentShape(Rectangle())
+                .cardStyle(12)
             }
-            VStack(spacing: 0) {
-                ForEach(Array(VtpSpecial.all.enumerated()), id: \.element.code) { i, item in
-                    if i > 0 { Rectangle().fill(Theme.line.opacity(0.7)).frame(height: 1).padding(.leading, 50) }
-                    specialItem(item, locked: need.contains(item.code))
-                }
-            }
-            .cardStyle(12)
+            .buttonStyle(.plain)
             if !need.isEmpty {
-                T("Viettel Post bắt buộc \(VtpSpecial.names(need)) với đơn này, không bỏ chọn được.", 12, .medium, Theme.muted)
+                T("Viettel Post bắt buộc \(VtpSpecial.names(need)) với đơn này.", 12, .medium, Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    fileprivate func openSpecial() {
+        hideKeyboard()
+        withAnimation(Self.pickerMotion) { picker = .special }
+        loadPrices()
+    }
+
+    /// Bảng con: 4 ô tính chất hàng, giá từng ô, ô bắt buộc tick sẵn và khoá.
+    fileprivate var specialPicker: some View {
+        let need = requiredSpecial
+        let on = VtpSpecial.clean(special + need)
+        return VStack(spacing: 0) {
+            pickerHeader("Tính chất hàng hóa đặc biệt") {
+                if pricesLoading {
+                    ProgressView().scaleEffect(0.8)
+                } else if !prices.isEmpty {
+                    T("giá đã gồm VAT", 12, .semibold, Theme.faint)
+                }
+            }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(VtpSpecial.all.enumerated()), id: \.element.code) { i, item in
+                            if i > 0 { Rectangle().fill(Theme.line.opacity(0.7)).frame(height: 1).padding(.leading, 50) }
+                            specialItem(item, locked: need.contains(item.code))
+                        }
+                    }
+                    .cardStyle(16)
+                    if !need.isEmpty {
+                        T("Viettel Post bắt buộc \(VtpSpecial.names(need)) với đơn này, không bỏ chọn được.", 12.5, .medium, Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let e = pricesError {
+                        T("Chưa hỏi được giá: \(e)", 12.5, .medium, Theme.red).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+                .padding(.bottom, 12)
+            }
+            pickerFooter(left: on.isEmpty ? "Chưa chọn tính chất" : "\(on.count) tính chất",
+                         right: specialTotal.map { $0 > 0 ? "+" + money($0) : "" } ?? "")
         }
     }
 
@@ -1273,7 +1326,8 @@ extension ShipReviewSheet {
                 Icon(name: .chevronLeft, size: 17, weight: 2.4).frame(width: 36, height: 36).background(Circle().fill(Theme.field))
             }
             .buttonStyle(.plain)
-            T(title, 20, .heavy, Theme.ink, track: -0.3)
+            // "Tính chất hàng hóa đặc biệt" dài: thu nhỏ chữ cho vừa một dòng.
+            T(title, 20, .heavy, Theme.ink, track: -0.3).lineLimit(1).minimumScaleFactor(0.75)
             Spacer()
             trailing()
         }
