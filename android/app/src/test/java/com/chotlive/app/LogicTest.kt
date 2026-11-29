@@ -29,7 +29,7 @@ class PriceParserTest {
         "59" to 59000, "5k" to 5000, "1tr2" to 1200000, "chốt 150" to 150000, "Mã 150" to 150000,
         "lấy 2 cái 150" to 150000, "Chốt 120 với 180" to 180000, "1.200.000" to 1200000, "1,5tr" to 1500000,
         "0905123456" to 0, "280k" to 280000, "2 cu" to 2000000, "150 nghìn" to 150000, "sz 38 mã 250" to 250000,
-        "99.000đ" to 99000, "abc" to 0, "3tr5" to 3500000, "mã a12" to 0, "120,5" to 120500, "7" to 7000,
+        "99.000đ" to 99000, "abc" to 0, "3tr5" to 3500000, "mã a12" to 12000, "120,5" to 120500, "7" to 7000,
     )
 
     @Test
@@ -81,6 +81,25 @@ class PriceParserTest {
         "số lượng: 3 mã 120" to 120000, "50 kg" to 0, "nặng 50 kg mã 199" to 199000, "mã 99 bộ đồ" to 99000,
         "150 cái" to 150000, "38" to 38000,
     )
+
+    /** Cùng danh sách với CODE_VECTORS của test/price.test.js. */
+    private val codeVectors = listOf(
+        "150kx2" to 150000, "150x2" to 150000, "150kx 2" to 150000, "mã150" to 150000, "ma150" to 150000, "m150" to 150000,
+        "m39" to 39000, "x40" to 40000, "a12" to 12000, "sl40" to 0, "xl40" to 0, "size38" to 0, "8h30" to 0, "1m2" to 0,
+        "1500" to 1500000, "1200" to 1200000, "1.500" to 1500000, "9999" to 9999000, "12000" to 12000,
+        "0912 345 67" to 0, "0912 345 67 150" to 150000, "0912" to 0, "ngày 29/11/2026 lấy 150" to 150000,
+    )
+
+    @Test
+    fun letterCodesTimesQuantityAndFourDigits() {
+        for ((text, price) in codeVectors) assertEquals(text, price, PriceParser.parse(text))
+        for (text in listOf("m39", "mã150", "m39 m40", "150kx2", "150kx 2", "x40")) assertTrue(text, PriceParser.isOnlyCodes(text))
+        for (text in listOf("0912 345 67", "e 150")) assertFalse(text, PriceParser.isOnlyCodes(text))
+        // Chữ dính liền là một phần của mã: L40 và M40 là hai món khác nhau.
+        assertEquals(listOf("M39", "M40"), PriceParser.orderTokens("m39 m40").map { it.code })
+        assertEquals(listOf("150"), PriceParser.orderTokens("mã150").map { it.code })
+        assertEquals(listOf("m39"), PriceParser.segments("chốt m39").filter { it.isCode }.map { it.text })
+    }
 
     @Test
     fun sizeAndQuantityAreNotPrices() {

@@ -2,10 +2,13 @@ import Foundation
 
 /// Bắt giá từ bình luận (port từ public/js/price.js). "59" -> 59.000, "5k" -> 5.000, "1tr2" -> 1.200.000.
 enum PriceParser {
+    /// Một chữ cái hoặc "mã" dính liền trước số vẫn là mã: "l40", "m39", "x40", "mã150" là 40k, 39k, 40k, 150k.
+    /// Hai chữ trở lên thì không ("sl40", "xl40", "size38"); số đứng ngay trước chữ cũng không ("8h30", "1m2").
+    /// Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
     /// Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
     /// trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js.
     private static let regex = try! NSRegularExpression(
-        pattern: #"(?:(?<![a-z\d])|(?<=^l|[^a-z\d]l))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?![a-z\d])"#
+        pattern: #"(?:(?<![a-z\d])|(?<=^[a-z]|[^a-z\d][a-z])|(?<=^ma|[^a-z\d]ma))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"#
     )
     private static let grouped = try! NSRegularExpression(pattern: #"^\d{1,3}(?:[.,]\d{3})+$"#)
     /// Số điện thoại Việt Nam (0… hoặc +84…), kể cả viết tách: "0912 345 678", "098.812.3456".
@@ -13,17 +16,30 @@ enum PriceParser {
     private static let phone = try! NSRegularExpression(
         pattern: #"(?<!\d)(?:\+84[\s.-]{0,3}|0)\d{2,3}[\s.-]{0,3}\d{3,4}[\s.-]{0,3}\d{3,4}(?!\d)"#
     )
+    /// Số điện thoại gõ thiếu 1-2 số: "0912 345 67", "0912 3456" (đủ 8-9 số). Giống SHORT_PHONE_RE của public/js/price.js.
+    private static let shortPhone = try! NSRegularExpression(pattern: #"(?<!\d)0\d{3}(?:[\s.-]{0,3}\d{2,4}){1,2}(?!\d)"#)
+    /// Ngày tháng năm: "29/11/2026" không phải giá. Giống DATE_RE của public/js/price.js.
+    private static let date = try! NSRegularExpression(pattern: #"(?<!\d)\d{1,2}/\d{1,2}/\d{2,4}(?!\d)"#)
 
-    /// Thay số điện thoại bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá.
+    /// Thay số điện thoại và ngày tháng bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá.
     private static func maskPhones(_ s: String) -> String {
         let ns = NSMutableString(string: s)
-        for m in phone.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            let raw = ns.substring(with: m.range)
-            let digits = raw.filter { $0.isASCII && $0.isNumber }.count - (raw.hasPrefix("+") ? 1 : 0)
-            if digits == 10 || digits == 11 {
-                ns.replaceCharacters(in: m.range, with: String(repeating: "#", count: m.range.length))
+        func mask(_ re: NSRegularExpression, when keep: (_ raw: String, _ digits: Int) -> Bool) {
+            let now = ns as String
+            for m in re.matches(in: now, range: NSRange(location: 0, length: ns.length)) {
+                let raw = ns.substring(with: m.range)
+                let digits = raw.filter { $0.isASCII && $0.isNumber }.count
+                if keep(raw, digits) {
+                    ns.replaceCharacters(in: m.range, with: String(repeating: "#", count: m.range.length))
+                }
             }
         }
+        mask(phone) { raw, digits in
+            let n = digits - (raw.hasPrefix("+") ? 1 : 0)
+            return n == 10 || n == 11
+        }
+        mask(shortPhone) { _, digits in digits >= 8 }
+        mask(date) { _, _ in true }
         return ns as String
     }
 
@@ -36,6 +52,8 @@ enum PriceParser {
     /// Có "mã" đứng trước thì vẫn là mã: "mã 99 bộ đồ".
     private static let codeBefore = try! NSRegularExpression(pattern: #"(?<![a-z\d])ma\s*$"#)
     private static let oneOrTwoDigits = try! NSRegularExpression(pattern: #"^\d{1,2}$"#)
+    /// Một chữ cái dính liền trước số ("m39"): chữ đó là một phần của mã, ghi "M39".
+    private static let letterBefore = try! NSRegularExpression(pattern: #"(?<![a-z\d])[a-z]$"#)
 
     private static func has(_ re: NSRegularExpression, _ s: String) -> Bool {
         re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
@@ -86,6 +104,8 @@ enum PriceParser {
             let rawNum = group(1), unit = group(2), trail = group(3)
             let digitsOnly = rawNum.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: "")
             if digitsOnly.count >= 9 { continue } // số điện thoại / mã đơn
+            // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
+            if digitsOnly.count >= 4 && digitsOnly.hasPrefix("0") { continue }
             if isSizeOrQty(ns, m.range, rawNum: rawNum, unit: unit) { continue }
 
             let isGrouped = grouped.firstMatch(in: rawNum, range: NSRange(location: 0, length: (rawNum as NSString).length)) != nil
@@ -108,19 +128,26 @@ enum PriceParser {
                 v = n * 1_000_000 + (trail.isEmpty ? 0 : (Double("0." + trail) ?? 0) * 1_000_000)
             default:
                 if !trail.isEmpty { continue }
-                v = n >= 1000 ? n : n * multiplier
+                // Số thuần dưới 10.000 là nghìn: "150" = 150k, "1500" = "1.500" = 1,5 triệu.
+                v = n >= 10000 ? n : n * multiplier
             }
             v = v.rounded()
             if v < minPrice || v > maxPrice { continue }
-            found.append(Token(range: m.range, code: rawNum + unit + trail, price: Int(v)))
+            let before = ns.substring(to: m.range.location)
+            let letter = has(letterBefore, before) ? String(before.suffix(1)).uppercased() : ""
+            found.append(Token(range: m.range, code: letter + rawNum + unit + trail, price: Int(v)))
         }
         return found
     }
 
     /// Các số đi liền nhau chỉ cách bởi "với", "và", dấu phẩy... ("120 với 180").
-    private static let connector = try! NSRegularExpression(pattern: #"^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s+|l)?$"#)
-    private static let codePrefix = try! NSRegularExpression(pattern: #"(?<![a-z\d])(?:ma\s+|l\s*)$"#)
-    private static let fillers = try! NSRegularExpression(pattern: #"(?<![a-z\d])(?:ma|va|voi|l)(?![a-z\d])|[\s,;+&/.-]"#)
+    private static let connector = try! NSRegularExpression(pattern: #"^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s*|l\s*|[a-z])?$"#)
+    /// Phần đứng trước mã được tô cùng mã: "mã ", "L ", hoặc một chữ dính liền ("m39").
+    private static let codePrefix = try! NSRegularExpression(pattern: #"(?<![a-z\d])(?:ma\s*|l\s*|[a-z])$"#)
+    /// Phần đứng ngay trước một số và đi cùng số đó, thêm "x " số lượng. Giống CODE_PREFIX của public/js/price.js.
+    private static let codeLead = try! NSRegularExpression(pattern: #"(?<![a-z\d])(?:ma\s*|[lx]\s*|[a-z])$"#)
+    /// Chữ nối giữa các mã và số lượng "x2" ngay sau giá ("150kx2"). Giống CODE_FILLERS của public/js/price.js.
+    private static let fillers = try! NSRegularExpression(pattern: #"(?<![a-z\d])(?:ma|va|voi|[x×]\s?\d{1,2})(?![a-z\d])|[\s,;+&/.-]"#)
 
     /// Các mã khách chốt trong 1 bình luận: số có giá lớn nhất và các số nối liền với nó.
     /// Số nhỏ hơn 10k không tính vì thường là số lượng hoặc size ("lấy 2 cái 150").
@@ -139,7 +166,7 @@ enum PriceParser {
         return Array(all[from...to])
     }
 
-    /// Bình luận chỉ ghi mã/giá, không có chữ nào khác ("280", "mã 150, 180").
+    /// Bình luận chỉ ghi mã/giá, không có chữ nào khác ("280", "mã 150, 180", "m39", "150kx2").
     static func isOnlyCodes(_ text: String) -> Bool {
         let all = tokens(text)
         guard !all.isEmpty else { return false }
@@ -147,7 +174,8 @@ enum PriceParser {
         var rest = ""
         var cursor = 0
         for t in all {
-            rest += ns.substring(with: NSRange(location: cursor, length: t.range.location - cursor)) + " "
+            let gap = ns.substring(with: NSRange(location: cursor, length: t.range.location - cursor))
+            rest += codeLead.stringByReplacingMatches(in: gap, range: NSRange(location: 0, length: (gap as NSString).length), withTemplate: "") + " "
             cursor = t.range.location + t.range.length
         }
         rest += ns.substring(from: cursor)

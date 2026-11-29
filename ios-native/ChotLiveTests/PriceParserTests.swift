@@ -46,6 +46,24 @@ final class PriceParserTests: XCTestCase {
         for (text, price) in cases { XCTAssertEqual(PriceParser.parse(text), price, text) }
     }
 
+    /// Cùng danh sách với CODE_VECTORS của test/price.test.js.
+    private let codeVectors: [(String, Int)] = [
+        ("150kx2", 150000), ("150x2", 150000), ("150kx 2", 150000), ("mã150", 150000), ("ma150", 150000), ("m150", 150000),
+        ("m39", 39000), ("x40", 40000), ("a12", 12000), ("sl40", 0), ("xl40", 0), ("size38", 0), ("8h30", 0), ("1m2", 0),
+        ("1500", 1_500_000), ("1200", 1_200_000), ("1.500", 1_500_000), ("9999", 9_999_000), ("12000", 12000),
+        ("0912 345 67", 0), ("0912 345 67 150", 150000), ("0912", 0), ("ngày 29/11/2026 lấy 150", 150000),
+    ]
+
+    func testLetterCodesTimesQuantityAndFourDigits() {
+        for (text, price) in codeVectors { XCTAssertEqual(PriceParser.parse(text), price, text) }
+        for text in ["m39", "mã150", "m39 m40", "150kx2", "150kx 2", "x40"] { XCTAssertTrue(PriceParser.isOnlyCodes(text), text) }
+        for text in ["0912 345 67", "e 150"] { XCTAssertFalse(PriceParser.isOnlyCodes(text), text) }
+        // Chữ dính liền là một phần của mã: L40 và M40 là hai món khác nhau.
+        XCTAssertEqual(PriceParser.orderTokens("m39 m40").map(\.code), ["M39", "M40"])
+        XCTAssertEqual(PriceParser.orderTokens("mã150").map(\.code), ["150"])
+        XCTAssertEqual(PriceParser.segments("chốt m39").filter(\.isCode).map(\.text), ["m39"])
+    }
+
     func testPhoneIsNotOnlyCodes() {
         for text in ["0912 345 678", "0912.345.678", "150 0912 345 678"] { XCTAssertFalse(PriceParser.isOnlyCodes(text), text) }
         XCTAssertTrue(PriceParser.isOnlyCodes("mã 150"))

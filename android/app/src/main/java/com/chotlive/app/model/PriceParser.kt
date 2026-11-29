@@ -5,10 +5,13 @@ import kotlin.math.roundToLong
 
 /** Bắt giá từ bình luận (port từ public/js/price.js). "59" -> 59.000, "5k" -> 5.000, "1tr2" -> 1.200.000. */
 object PriceParser {
-    /** Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
+    /** Một chữ cái hoặc "mã" dính liền trước số vẫn là mã: "l40", "m39", "x40", "mã150" là 40k, 39k, 40k, 150k.
+     *  Hai chữ trở lên thì không ("sl40", "xl40", "size38"); số đứng ngay trước chữ cũng không ("8h30", "1m2").
+     *  Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
+     *  Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
      *  trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js. */
     private val regex = Regex(
-        """(?:(?<![a-z\d])|(?<=^l|[^a-z\d]l))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?![a-z\d])"""
+        """(?:(?<![a-z\d])|(?<=^[a-z]|[^a-z\d][a-z])|(?<=^ma|[^a-z\d]ma))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"""
     )
     private val grouped = Regex("""^\d{1,3}(?:[.,]\d{3})+$""")
     private val marks = Regex("""\p{Mn}+""")
@@ -17,10 +20,20 @@ object PriceParser {
      *  Phải đủ 10-11 số. Giống PHONE_RE của public/js/price.js. */
     private val phone = Regex("""(?<!\d)(?:\+84[\s.-]{0,3}|0)\d{2,3}[\s.-]{0,3}\d{3,4}[\s.-]{0,3}\d{3,4}(?!\d)""")
 
-    /** Thay số điện thoại bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá. */
-    private fun maskPhones(s: String): String = phone.replace(s) { m ->
-        val digits = m.value.count { it in '0'..'9' } - (if (m.value.startsWith("+")) 1 else 0)
-        if (digits == 10 || digits == 11) "#".repeat(m.value.length) else m.value
+    /** Số điện thoại gõ thiếu 1-2 số: "0912 345 67", "0912 3456" (đủ 8-9 số). Giống SHORT_PHONE_RE của public/js/price.js. */
+    private val shortPhone = Regex("""(?<!\d)0\d{3}(?:[\s.-]{0,3}\d{2,4}){1,2}(?!\d)""")
+    /** Ngày tháng năm: "29/11/2026" không phải giá. Giống DATE_RE của public/js/price.js. */
+    private val date = Regex("""(?<!\d)\d{1,2}/\d{1,2}/\d{2,4}(?!\d)""")
+
+    /** Thay số điện thoại và ngày tháng bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá. */
+    private fun maskPhones(s: String): String {
+        fun digits(v: String) = v.count { it in '0'..'9' }
+        val phones = phone.replace(s) { m ->
+            val n = digits(m.value) - (if (m.value.startsWith("+")) 1 else 0)
+            if (n == 10 || n == 11) "#".repeat(m.value.length) else m.value
+        }
+        val short = shortPhone.replace(phones) { m -> if (digits(m.value) >= 8) "#".repeat(m.value.length) else m.value }
+        return date.replace(short) { m -> "#".repeat(m.value.length) }
     }
 
     fun stripAccents(s: String): String =
@@ -35,6 +48,8 @@ object PriceParser {
     /** Có "mã" đứng trước thì vẫn là mã: "mã 99 bộ đồ". */
     private val codeBefore = Regex("""(?<![a-z\d])ma\s*$""")
     private val oneOrTwoDigits = Regex("""^\d{1,2}$""")
+    /** Một chữ cái dính liền trước số ("m39"): chữ đó là một phần của mã, ghi "M39". */
+    private val letterBefore = Regex("""(?<![a-z\d])[a-z]$""")
 
     /** Số ở vị trí [start, end) của s là size hoặc số lượng, không phải giá. Giống isSizeOrQty của public/js/price.js. */
     private fun isSizeOrQty(s: String, start: Int, end: Int, rawNum: String, unit: String): Boolean {
@@ -63,6 +78,8 @@ object PriceParser {
             val trail = m.groupValues[3]
             val digitsOnly = rawNum.replace(".", "").replace(",", "")
             if (digitsOnly.length >= 9) continue // số điện thoại / mã đơn
+            // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
+            if (digitsOnly.length >= 4 && digitsOnly.startsWith("0")) continue
             if (isSizeOrQty(s, m.range.first, m.range.last + 1, rawNum, unit)) continue
 
             val isGrouped = grouped.matches(rawNum)
@@ -84,20 +101,27 @@ object PriceParser {
                     n * 1_000_000 + (if (trail.isEmpty()) 0.0 else ("0.$trail".toDoubleOrNull() ?: 0.0) * 1_000_000)
                 else -> {
                     if (trail.isNotEmpty()) continue
-                    if (n >= 1000) n else n * multiplier
+                    // Số thuần dưới 10.000 là nghìn: "150" = 150k, "1500" = "1.500" = 1,5 triệu.
+                    if (n >= 10000) n else n * multiplier
                 }
             }
             v = Math.round(v).toDouble()
             if (v < minPrice || v > maxPrice) continue
-            found.add(Token(m.range.first, m.range.last + 1, rawNum + unit + trail, v.roundToLong().toInt()))
+            val before = s.substring(0, m.range.first)
+            val letter = if (letterBefore.containsMatchIn(before)) before.takeLast(1).uppercase() else ""
+            found.add(Token(m.range.first, m.range.last + 1, letter + rawNum + unit + trail, v.roundToLong().toInt()))
         }
         return found
     }
 
     /** Các số đi liền nhau chỉ cách bởi "với", "và", dấu phẩy... ("120 với 180"). */
-    private val connector = Regex("""^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s+|l)?$""")
-    private val codePrefix = Regex("""(?<![a-z\d])(?:ma\s+|l\s*)$""")
-    private val fillers = Regex("""(?<![a-z\d])(?:ma|va|voi|l)(?![a-z\d])|[\s,;+&/.-]""")
+    private val connector = Regex("""^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s*|l\s*|[a-z])?$""")
+    /** Phần đứng trước mã được tô cùng mã: "mã ", "L ", hoặc một chữ dính liền ("m39"). */
+    private val codePrefix = Regex("""(?<![a-z\d])(?:ma\s*|l\s*|[a-z])$""")
+    /** Phần đứng ngay trước một số và đi cùng số đó, thêm "x " số lượng. Giống CODE_PREFIX của public/js/price.js. */
+    private val codeLead = Regex("""(?<![a-z\d])(?:ma\s*|[lx]\s*|[a-z])$""")
+    /** Chữ nối giữa các mã và số lượng "x2" ngay sau giá ("150kx2"). Giống CODE_FILLERS của public/js/price.js. */
+    private val fillers = Regex("""(?<![a-z\d])(?:ma|va|voi|[x×]\s?\d{1,2})(?![a-z\d])|[\s,;+&/.-]""")
 
     /** Các mã khách chốt trong 1 bình luận: số có giá lớn nhất và các số nối liền với nó.
      *  Số nhỏ hơn 10k không tính vì thường là số lượng hoặc size ("lấy 2 cái 150"). */
@@ -114,7 +138,7 @@ object PriceParser {
         return all.subList(from, to + 1).toList()
     }
 
-    /** Bình luận chỉ ghi mã/giá, không có chữ nào khác ("280", "mã 150, 180"). */
+    /** Bình luận chỉ ghi mã/giá, không có chữ nào khác ("280", "mã 150, 180", "m39", "150kx2"). */
     fun isOnlyCodes(text: String): Boolean {
         val all = tokens(text)
         if (all.isEmpty()) return false
@@ -122,7 +146,7 @@ object PriceParser {
         val rest = StringBuilder()
         var cursor = 0
         for (t in all) {
-            rest.append(s, cursor, t.start).append(' ')
+            rest.append(codeLead.replace(s.substring(cursor, t.start), "")).append(' ')
             cursor = t.end
         }
         rest.append(s.substring(cursor))

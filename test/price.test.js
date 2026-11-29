@@ -85,6 +85,46 @@ test('size và số lượng không thành giá', () => {
   for (const [text, price] of SIZE_QTY_VECTORS) assert.equal(parsePrice(text), price, text);
 });
 
+// Chữ dính liền số, "x" số lượng, số 4 chữ số, số điện thoại thiếu số. Android (LogicTest.kt) và iOS (PriceParserTests.swift) giữ đúng danh sách này.
+const CODE_VECTORS = [
+  ['150kx2', 150000],
+  ['150x2', 150000],
+  ['150kx 2', 150000],
+  ['mã150', 150000],
+  ['ma150', 150000],
+  ['m150', 150000],
+  ['m39', 39000],
+  ['x40', 40000],
+  ['a12', 12000],
+  ['sl40', null],
+  ['xl40', null],
+  ['size38', null],
+  ['8h30', null],
+  ['1m2', null],
+  ['1500', 1500000],
+  ['1200', 1200000],
+  ['1.500', 1500000],
+  ['9999', 9999000],
+  ['12000', 12000],
+  ['0912 345 67', null],
+  ['0912 345 67 150', 150000],
+  ['0912', null],
+  ['ngày 29/11/2026 lấy 150', 150000],
+];
+
+test('chữ dính liền số là mã, "x2" sau giá là số lượng, 1500 là 1,5 triệu, số điện thoại thiếu số không thành giá', () => {
+  for (const [text, price] of CODE_VECTORS) assert.equal(parsePrice(text), price, text);
+  for (const text of ['m39', 'mã150', 'm39 m40', '150kx2', '150kx 2', 'x40']) assert.equal(isOnlyCodes(text), true, text);
+  for (const text of ['0912 345 67', 'e 150']) assert.equal(isOnlyCodes(text), false, text);
+  const info = (text) => price.extractProductInfo(text, parsePrice(text));
+  assert.equal(info('150kx2').quantity, 2);
+  assert.equal(info('x2 350k').quantity, 2);
+  assert.equal(info('x40').quantity, 1);
+  assert.equal(info('chốt m39').productName, 'M39');
+  // Ô tiền (thu hộ, cọc) vẫn đọc số thuần là đồng.
+  assert.equal(parseMoneyInput('1500'), 1500);
+});
+
 test('BL-14a: ô sửa giá món đọc giá như ô Tạo đơn (nhân hệ số, nhận k, nhóm nghìn)', () => {
   for (const [text, v] of [['150', 150000], ['150k', 150000], ['150.000đ', 150000], ['1.5tr', 1500000]])
     assert.equal(price.parsePriceInput(text, 1000), v, text);
