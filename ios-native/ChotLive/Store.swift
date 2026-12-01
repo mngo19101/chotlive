@@ -426,6 +426,21 @@ final class Store: ObservableObject {
         return cid + "|" + group
     }
 
+    /// Nhãn chọn tay trong Hồ sơ khách; nil là về Tự động (ghi "" để server xoá nhãn cũ).
+    func setLabel(_ label: CustomerLabel?, customerId: String) {
+        guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
+        customers[idx].label = label?.rawValue ?? ""
+        touchCustomer(customerId)
+        saveAsync()
+    }
+
+    func setBom(_ on: Bool, customerId: String) {
+        guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
+        customers[idx].bom = on
+        touchCustomer(customerId)
+        saveAsync()
+    }
+
     func setAddress(_ a: DeliveryAddress, customerId: String) {
         guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
         customers[idx].address = a

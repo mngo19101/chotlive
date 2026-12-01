@@ -393,6 +393,11 @@ struct Customer: Identifiable, Codable, Equatable {
     var nickname: String
     var items: [OrderItem]
     var address: DeliveryAddress? = nil
+    /// Nhãn shop chọn tay trong Hồ sơ khách ("new", "old", "big"). nil hoặc "" là tự tính như cũ.
+    /// Gửi "" (không để nil) khi về Tự động để server xoá nhãn cũ.
+    var label: String? = nil
+    /// Shop đánh dấu khách bom hàng: nhãn "Bom hàng" hiện cạnh tên khi khách bình luận.
+    var bom: Bool? = nil
 
     var total: Int { items.reduce(0) { $0 + $1.lineTotal } }
     var lastTs: Date { items.map(\.ts).max() ?? .distantPast }
@@ -416,6 +421,27 @@ struct Customer: Identifiable, Codable, Equatable {
 
     /// Mức chi tiêu được gắn nhãn "Mua nhiều".
     static let bigSpender = 3_000_000
+
+    /// Nhãn chọn tay; nil là đang để Tự động.
+    var manualLabel: CustomerLabel? { CustomerLabel(rawValue: label ?? "") }
+    var isBom: Bool { bom == true }
+    /// Nhãn tự tính như trước khi có chọn tay (Hồ sơ khách): Mua nhiều, Mới hôm nay, còn lại Khách cũ.
+    var autoLabel: CustomerLabel? { isBigSpender ? .big : isNewToday ? .new : items.isEmpty ? nil : .old }
+    /// Nhãn hiện ở Hồ sơ khách: chọn tay thắng tự tính.
+    var shownLabel: CustomerLabel? { manualLabel ?? autoLabel }
+}
+
+/// Nhãn khách shop chọn tay được. Giá trị thô gửi lên server, phải khớp NATIVE_LABELS ở native-sync.js.
+enum CustomerLabel: String, CaseIterable, Identifiable {
+    case new, old, big
+    var id: String { rawValue }
+    var text: String {
+        switch self {
+        case .new: return "Mới"
+        case .old: return "Khách cũ"
+        case .big: return "Mua nhiều"
+        }
+    }
 }
 
 struct TikTokAccount: Identifiable, Codable, Equatable {

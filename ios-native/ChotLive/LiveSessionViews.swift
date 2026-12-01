@@ -791,13 +791,15 @@ struct CommentRow: View {
                     // Tên và nhãn: ấn vào để mở hồ sơ khách.
                     HStack(spacing: 5) {
                         T(c.nickname, 14.5, .bold).lineLimit(1).layoutPriority(1)
-                        if customer?.isBigSpender == true {
-                            Badge(text: "Mua nhiều", color: Theme.accentDeep, fill: Theme.peachCode, fontSize: 11, height: 20, hPad: 6)
-                        } else if isNew {
-                            Badge(text: "Mới", color: Theme.green, fill: Theme.greenSoft, fontSize: 11, height: 20, hPad: 6)
-                        } else if customer?.items.isEmpty == false {
-                            // Đã mua từ trước ngày live này.
-                            Badge(text: "Khách cũ", color: Theme.oldInk, fill: Theme.oldSoft, fontSize: 11, height: 20, hPad: 6)
+                        // Nhãn chọn tay trong Hồ sơ khách thắng nhãn tự tính; "Bom hàng" đứng ngay cạnh.
+                        let label: CustomerLabel? = customer?.manualLabel
+                            ?? (customer?.isBigSpender == true ? .big
+                                : isNew ? .new
+                                : customer?.items.isEmpty == false ? .old // Đã mua từ trước ngày live này.
+                                : nil)
+                        let bom = customer?.isBom == true
+                        if label != nil || bom {
+                            CustomerBadges(label: label, bom: bom, fontSize: 11, height: 20, hPad: 6, live: true)
                         } else {
                             T("@" + c.uniqueId, 11, .medium, Theme.muted).lineLimit(1)
                         }

@@ -477,3 +477,31 @@ test('nháp Viettel Post app đẩy từ máy: máy chủ lưu, gửi lại app,
   applyNativeUpdate(state, { customers: [{ ...cust, items: [{ ...item, ship: { state: 'ready', pay: 'cod' } }] }] });
   assert.equal(state.orders[0].ship.draftCode, undefined);
 });
+
+test('nhãn chọn tay và Bom hàng từ app lưu ở khách, gửi lại app; app cũ không gửi thì giữ nguyên', () => {
+  const st = baseState();
+  const snap = toNativeSnapshot(st);
+  assert.equal(snap.customers[0].label, undefined);
+  assert.equal(snap.customers[0].bom, undefined);
+
+  const c = { ...snap.customers[0], label: 'old', bom: true };
+  applyNativeUpdate(st, { customers: [c] });
+  let back = toNativeSnapshot(st).customers[0];
+  assert.equal(back.label, 'old');
+  assert.equal(back.bom, true);
+
+  // Bản app cũ: không có label/bom trong gói gửi lên.
+  const { label, bom, ...old } = back;
+  applyNativeUpdate(st, { customers: [old] });
+  back = toNativeSnapshot(st).customers[0];
+  assert.equal(back.label, 'old');
+  assert.equal(back.bom, true);
+
+  // Về Tự động và bỏ Bom hàng; nhãn lạ bị bỏ.
+  applyNativeUpdate(st, { customers: [{ ...back, label: '', bom: false }] });
+  back = toNativeSnapshot(st).customers[0];
+  assert.equal(back.label, undefined);
+  assert.equal(back.bom, undefined);
+  applyNativeUpdate(st, { customers: [{ ...back, label: '<script>' }] });
+  assert.equal(toNativeSnapshot(st).customers[0].label, undefined);
+});

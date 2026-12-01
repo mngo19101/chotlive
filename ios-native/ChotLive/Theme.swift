@@ -421,6 +421,38 @@ struct Avatar: View {
     }
 }
 
+/// Nhãn khách (Mới / Khách cũ / Mua nhiều) và nhãn đỏ "Bom hàng" đứng cạnh.
+/// `live`: màu "Mua nhiều" đậm hơn như hàng bình luận trong live.
+struct CustomerBadges: View {
+    let label: CustomerLabel?
+    let bom: Bool
+    var fontSize: CGFloat = 11
+    var height: CGFloat = 19
+    var hPad: CGFloat = 8
+    var live = false
+
+    static let bomFill = Color(hex: 0xE5383B)
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let label {
+                switch label {
+                case .big:
+                    Badge(text: label.text, color: live ? Theme.accentDeep : Theme.accent,
+                          fill: live ? Theme.peachCode : Theme.peachSoft, fontSize: fontSize, height: height, hPad: hPad)
+                case .new:
+                    Badge(text: label.text, color: Theme.green, fill: Theme.greenSoft, fontSize: fontSize, height: height, hPad: hPad)
+                case .old:
+                    Badge(text: label.text, color: Theme.oldInk, fill: Theme.oldSoft, fontSize: fontSize, height: height, hPad: hPad)
+                }
+            }
+            if bom {
+                Badge(text: "Bom hàng", color: .white, fill: Self.bomFill, fontSize: fontSize, height: height, hPad: hPad)
+            }
+        }
+    }
+}
+
 struct Badge: View {
     let text: String
     var color: Color = Theme.accent

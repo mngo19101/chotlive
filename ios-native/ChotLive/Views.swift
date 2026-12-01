@@ -686,10 +686,10 @@ struct CustomersView: View {
             VStack(spacing: 4) {
                 HStack(spacing: 0) {
                     T(c.displayName, 15, .bold).lineLimit(1).minimumScaleFactor(0.85).offset(y: 1)
-                    if c.isBigSpender {
-                        Badge(text: "Mua nhiều").padding(.leading, 7)
-                    } else if c.isNewToday {
-                        Badge(text: "Mới", color: Theme.green, fill: Theme.greenSoft).padding(.leading, 7)
+                    // Danh sách giữ cách cũ (không hiện "Khách cũ" tự tính), nhãn chọn tay thì luôn hiện.
+                    let label: CustomerLabel? = c.manualLabel ?? (c.isBigSpender ? .big : c.isNewToday ? .new : nil)
+                    if label != nil || c.isBom {
+                        CustomerBadges(label: label, bom: c.isBom).padding(.leading, 7)
                     }
                     Spacer(minLength: 2)
                     T(money(c.total), 14, .heavy).lineLimit(1).fixedSize()
@@ -722,6 +722,7 @@ struct CustomerDetailView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: Metrics.gap) {
                         profileCard(c, orderCount: orders.count)
+                        labelCard(c)
                         addressCard(c)
                         historyCard(orders)
                     }
@@ -736,6 +737,53 @@ struct CustomerDetailView: View {
         }
     }
 
+    /// Chọn nhãn tay (thắng nhãn tự tính) và đánh dấu Bom hàng.
+    private func labelCard(_ c: Customer) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                T("Nhãn khách", 16, .bold)
+                Spacer(minLength: 8)
+                T(c.manualLabel == nil ? "Tự động theo lịch sử mua" : "Đang chọn tay", 12, .medium, Theme.muted).lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                labelChip("Tự động", on: c.manualLabel == nil) { store.setLabel(nil, customerId: c.id) }
+                ForEach(CustomerLabel.allCases) { l in
+                    labelChip(l.text, on: c.manualLabel == l) { store.setLabel(l, customerId: c.id) }
+                }
+            }
+            HairLine()
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    T("Bom hàng", 15, .bold, c.isBom ? Theme.red : Theme.ink)
+                    T("Hiện nhãn đỏ “Bom hàng” cạnh tên khi khách bình luận", 12, .medium, Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Toggle("", isOn: Binding(get: { c.isBom }, set: { store.setBom($0, customerId: c.id) }))
+                    .labelsHidden()
+                    .tint(CustomerBadges.bomFill)
+            }
+        }
+        .padding(.horizontal, 17)
+        .padding(.vertical, 16)
+        .cardStyle(20)
+    }
+
+    private func labelChip(_ text: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            T(text, 13, .bold, on ? Theme.card : Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(Capsule().fill(on ? Theme.ink : Theme.field))
+                .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.line, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func profileCard(_ c: Customer, orderCount: Int) -> some View {
         VStack(spacing: 13) {
             HStack(spacing: 13) {
@@ -743,13 +791,7 @@ struct CustomerDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
                         T(c.displayName, 18, .bold).lineLimit(1).minimumScaleFactor(0.8)
-                        if c.isBigSpender {
-                            Badge(text: "Mua nhiều")
-                        } else if c.isNewToday {
-                            Badge(text: "Mới", color: Theme.green, fill: Theme.greenSoft)
-                        } else if !c.items.isEmpty {
-                            Badge(text: "Khách cũ", color: Theme.oldInk, fill: Theme.oldSoft)
-                        }
+                        CustomerBadges(label: c.shownLabel, bom: c.isBom)
                     }
                     T("@" + c.uniqueId, 13, .medium, Theme.muted).lineLimit(1)
                 }

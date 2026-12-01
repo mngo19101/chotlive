@@ -203,6 +203,9 @@ export function toNativeSnapshot(state) {
     if (!key) continue;
     const c = ensure(key, rec);
     c.address = nativeAddress(rec);
+    // Nhãn shop chọn tay trong Hồ sơ khách (thắng nhãn tự tính) và cờ "Bom hàng".
+    if (NATIVE_LABELS.has(rec.label)) c.label = rec.label;
+    if (rec.bom === true) c.bom = true;
   }
 
   for (const o of state.orders || []) {
@@ -335,6 +338,9 @@ function mergeNativeItem(existing, it) {
 const isSentOrder = (o) =>
   o.status === 'shipping' || o.status === 'done' || o.ship?.state === 'exported' || Boolean(o.ship?.vtpCode) || vtpAttemptOpen(o);
 
+/** Nhãn khách app cho chọn tay: Mới, Khách cũ, Mua nhiều. Chuỗi rỗng là để app tự tính như cũ. */
+const NATIVE_LABELS = new Set(['new', 'old', 'big']);
+
 function applyNativeCustomer(state, c) {
   const key = customerKey(c.uniqueId, c.userId, c.nickname) || String(c.id || '');
   if (!key) return null;
@@ -369,6 +375,9 @@ function applyNativeCustomer(state, c) {
     renamed && c.address && c.address.receiver && c.address.receiver === oldName ? { ...c.address, receiver: c.nickname } : c.address;
   if (address) applyAddress(rec, address);
   else if (renamed && rec.receiver === oldName) rec.receiver = c.nickname;
+  // App gửi "" khi về Tự động và false khi bỏ Bom hàng; bản app cũ không gửi hai trường này thì giữ nguyên.
+  if (typeof c.label === 'string') rec.label = NATIVE_LABELS.has(c.label) ? c.label : '';
+  if (typeof c.bom === 'boolean') rec.bom = c.bom;
 
   const touched = new Set();
   for (const it of Array.isArray(c.items) ? c.items : []) {
