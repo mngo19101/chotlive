@@ -338,6 +338,70 @@ function mergeNativeItem(existing, it) {
 const isSentOrder = (o) =>
   o.status === 'shipping' || o.status === 'done' || o.ship?.state === 'exported' || Boolean(o.ship?.vtpCode) || vtpAttemptOpen(o);
 
+/**
+ * App gộp / tách đơn chưa gửi bằng cách đổi `groupId` của món (Hồ sơ khách → Gộp, Tách lại theo ngày).
+ * Món đã có trên server nằm trong đơn cũ: chuyển món sang đúng đơn theo `groupId` mới, để server và web cũng thấy
+ * một đơn gộp (một cọc, một thu hộ) và đơn rỗng thì bỏ. Đơn đã gửi đi không bị đụng tới.
+ */
+function regroupNativeItems(state, key, items) {
+  const want = new Map();
+  for (const it of items) if (it && it.id != null && it.groupId) want.set(String(it.id), String(it.groupId));
+  if (!want.size) return;
+  const mine = state.orders.filter((o) => keyOfRecord(o) === key && o.status !== 'cancelled' && !isSentOrder(o));
+  const gidOf = (o, x) => want.get(String(x.id)) || (x.groupId ? String(x.groupId) : `#${o.id}`);
+  // gid -> Map(đơn đang chứa -> số món)
+  const where = new Map();
+  for (const o of mine) {
+    for (const x of o.items || []) {
+      const g = gidOf(o, x);
+      if (!where.has(g)) where.set(g, new Map());
+      const m = where.get(g);
+      m.set(o, (m.get(o) || 0) + 1);
+    }
+  }
+  const mixed = (o) => new Set((o.items || []).map((x) => gidOf(o, x))).size > 1;
+  // Chỉ nhóm app vừa gộp / tách: dữ liệu cũ (món web chưa có nhóm nằm chung đơn app) giữ nguyên như trước.
+  const regrouped = (g) => g.startsWith('merge-') || g.startsWith('split-');
+  const moving = [...where].filter(([g, m]) => regrouped(g) && (m.size > 1 || [...m.keys()].some(mixed)));
+  if (!moving.length) return;
+
+  // Đơn nào giữ nhóm nào: đơn chỉ chứa một nhóm giữ nhóm đó; nhóm lớn chọn trước.
+  const owner = new Map();
+  for (const o of mine) if (!mixed(o) && o.items?.length) owner.set(o, gidOf(o, o.items[0]));
+  moving.sort((a, b) => [...b[1].values()].reduce((s, n) => s + n, 0) - [...a[1].values()].reduce((s, n) => s + n, 0));
+  const emptied = new Set();
+  for (const [g, m] of moving) {
+    const holders = [...m.entries()].sort((a, b) => b[1] - a[1]).map(([o]) => o);
+    let primary = holders.find((o) => owner.get(o) === g) || holders.find((o) => !owner.has(o));
+    if (!primary) {
+      // Mọi đơn đang chứa đã giữ nhóm khác: mở đơn mới cho nhóm này, chép thông tin từ đơn cũ.
+      const from = holders[0];
+      const ts = Math.max(0, ...(from.items || []).filter((x) => gidOf(from, x) === g).map((x) => Number(x.ts) || 0));
+      primary = {
+        ...from,
+        id: stableOrderId(key, g),
+        code: nextOrderCode(state, ts || Date.now()),
+        items: [],
+        total: 0
+      };
+      delete primary.splitFrom;
+      state.orders.unshift(primary);
+    }
+    owner.set(primary, g);
+    for (const o of holders) {
+      if (o === primary) continue;
+      const take = (o.items || []).filter((x) => gidOf(o, x) === g);
+      o.items = (o.items || []).filter((x) => gidOf(o, x) !== g);
+      primary.items.push(...take);
+      if (!o.items.length) emptied.add(o);
+      else recalcOrder(o);
+    }
+    for (const x of primary.items) if (want.get(String(x.id)) === g) x.groupId = g;
+    recalcOrder(primary);
+  }
+  if (emptied.size) state.orders = state.orders.filter((o) => !emptied.has(o));
+}
+
 /** Nhãn khách app cho chọn tay: Mới, Khách cũ, Mua nhiều. Chuỗi rỗng là để app tự tính như cũ. */
 const NATIVE_LABELS = new Set(['new', 'old', 'big']);
 
@@ -378,6 +442,8 @@ function applyNativeCustomer(state, c) {
   // App gửi "" khi về Tự động và false khi bỏ Bom hàng; bản app cũ không gửi hai trường này thì giữ nguyên.
   if (typeof c.label === 'string') rec.label = NATIVE_LABELS.has(c.label) ? c.label : '';
   if (typeof c.bom === 'boolean') rec.bom = c.bom;
+
+  regroupNativeItems(state, key, Array.isArray(c.items) ? c.items : []);
 
   const touched = new Set();
   for (const it of Array.isArray(c.items) ? c.items : []) {

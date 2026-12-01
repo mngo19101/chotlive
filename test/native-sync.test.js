@@ -505,3 +505,52 @@ test('nhãn chọn tay và Bom hàng từ app lưu ở khách, gửi lại app; 
   applyNativeUpdate(st, { customers: [{ ...back, label: '<script>' }] });
   assert.equal(toNativeSnapshot(st).customers[0].label, undefined);
 });
+
+test('app gộp 2 đơn chưa gửi thành 1 (groupId merge-…): server chuyển món sang một đơn, bỏ đơn rỗng; tách lại thì ra 2 đơn', () => {
+  const st = baseState();
+  const day = 86400000;
+  st.orders = [
+    webOrder({ id: 'o_a', code: 'HD1', items: [{ id: 'a1', name: 'Mã 75', price: 75000, qty: 1, ts: 1794000000000 }], total: 75000 }),
+    webOrder({ id: 'o_b', code: 'HD2', ts: 1794000000000 + day, items: [{ id: 'b1', name: 'Mã 40', price: 40000, qty: 1, ts: 1794000000000 + day }], total: 40000 })
+  ];
+  const snap = toNativeSnapshot(st).customers[0];
+  assert.deepEqual(snap.items.map((x) => x.groupId).sort(), ['o_a', 'o_b']);
+
+  const ship = { state: 'ready', pay: 'cod', deposit: 10000 };
+  const merged = { ...snap, items: snap.items.map((x) => ({ ...x, groupId: 'merge-ab12cd34', ship })) };
+  applyNativeUpdate(st, { customers: [merged] });
+  const mine = st.orders.filter((o) => o.uniqueId === 'Linh.Nguyen');
+  assert.equal(mine.length, 1, 'Còn một đơn');
+  assert.deepEqual(mine[0].items.map((x) => x.id).sort(), ['a1', 'b1']);
+  assert.equal(mine[0].ship.deposit, 10000, 'Một cọc, không nhân đôi');
+  const back = toNativeSnapshot(st).customers[0];
+  assert.deepEqual([...new Set(back.items.map((x) => x.groupId))], ['merge-ab12cd34']);
+
+  // Gửi lại y nguyên: không đổi gì.
+  applyNativeUpdate(st, { customers: [back] });
+  assert.equal(st.orders.filter((o) => o.uniqueId === 'Linh.Nguyen').length, 1);
+
+  const split = {
+    ...back,
+    items: back.items.map((x) => ({ ...x, groupId: x.id === 'a1' ? 'split-1' : 'split-2', ship: { ...ship, deposit: x.id === 'a1' ? 0 : 10000 } }))
+  };
+  applyNativeUpdate(st, { customers: [split] });
+  const parts = st.orders.filter((o) => o.uniqueId === 'Linh.Nguyen');
+  assert.equal(parts.length, 2);
+  assert.deepEqual(parts.map((o) => o.items.map((x) => x.id).join()).sort(), ['a1', 'b1']);
+  // Tổng đơn = tiền hàng + phí ship của đơn (webOrder có shippingFee 20.000).
+  assert.deepEqual(parts.map((o) => o.total - (o.shippingFee || 0)).sort((a, b) => a - b), [40000, 75000]);
+  assert.equal(new Set(parts.map((o) => o.code)).size, 2, 'Đơn tách ra có mã riêng');
+});
+
+test('đơn đã gửi đi không bị gộp dù app gửi groupId merge-…', () => {
+  const st = baseState();
+  st.orders = [
+    webOrder({ id: 'o_a', items: [{ id: 'a1', name: 'Mã 75', price: 75000, qty: 1, ts: 1794000000000 }], total: 75000, status: 'shipping', ship: { state: 'exported', vtpCode: 'VTP1' } }),
+    webOrder({ id: 'o_b', items: [{ id: 'b1', name: 'Mã 40', price: 40000, qty: 1, ts: 1794000001000 }], total: 40000 })
+  ];
+  const snap = toNativeSnapshot(st).customers[0];
+  applyNativeUpdate(st, { customers: [{ ...snap, items: snap.items.map((x) => ({ ...x, groupId: 'merge-x' })) }] });
+  const a = st.orders.find((o) => o.id === 'o_a');
+  assert.deepEqual(a.items.map((x) => x.id), ['a1'], 'Đơn có vận đơn giữ nguyên món');
+});

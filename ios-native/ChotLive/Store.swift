@@ -574,6 +574,75 @@ final class Store: ObservableObject {
         setShip(changes)
     }
 
+    /// Đầu `groupId` của đơn gộp từ Hồ sơ khách: Lịch sử mua hàng hiện một dòng "30/11 + 1/12" có nhãn Đã gộp.
+    static let mergePrefix = "merge-"
+
+    /// Đơn còn gộp / tách được: chưa gửi đi, chưa có vận đơn, không đang chờ kết quả tạo vận đơn
+    /// (cùng điều kiện nhận món chốt thêm của `groupFor`).
+    static func canRegroup(_ o: Order) -> Bool {
+        Vtp.state(o).isPending && (o.ship?.vtpCode ?? "").isEmpty && !VtpTrack.unknown(o)
+    }
+
+    /// Gộp các đơn chưa gửi của một khách thành 1 đơn (mọi món chung một `groupId`), trả về id đơn mới.
+    /// Cài đặt gửi lấy theo đơn đã duyệt xa nhất (Chờ gửi > Gom sau > chưa duyệt, rồi mới duyệt nhất), như tick chung trong bảng Duyệt đơn.
+    /// Tiền cọc cộng lại; thu hộ / giá trị nhập tay bỏ để tính lại theo hàng gộp.
+    @discardableResult
+    func mergeOrders(_ list: [Order]) -> String? {
+        let fresh = list.compactMap { order(id: $0.id) }.filter(Self.canRegroup)
+        guard fresh.count >= 2, let cid = fresh.first?.customer.id, fresh.allSatisfy({ $0.customer.id == cid }),
+              let idx = customers.firstIndex(where: { $0.id == cid }) else { return nil }
+        func rank(_ o: Order) -> Int {
+            switch Vtp.state(o) {
+            case .ready: return 3
+            case .hold: return 2
+            default: return 1
+            }
+        }
+        var ship = fresh.filter { $0.ship != nil }
+            .max { (rank($0), $0.ship?.readyAt ?? 0, $0.lastTs) < (rank($1), $1.ship?.readyAt ?? 0, $1.lastTs) }?.ship
+        if ship != nil {
+            let deposit = fresh.reduce(0) { $0 + ($1.ship?.deposit ?? 0) }
+            if deposit > 0 { ship?.deposit = deposit }
+            ship?.codOverride = nil
+            ship?.goodsOverride = nil
+        }
+        let group = Self.mergePrefix + UUID().uuidString.prefix(8).lowercased()
+        let ids = Set(fresh.flatMap { $0.items.map(\.id) })
+        for ii in customers[idx].items.indices where ids.contains(customers[idx].items[ii].id) {
+            customers[idx].items[ii].groupId = group
+            customers[idx].items[ii].ship = ship
+        }
+        clearManualCod(customerIndex: idx)
+        touchCustomer(cid)
+        saveAsync()
+        return cid + "|" + group
+    }
+
+    /// Tách đơn đã gộp trở lại thành từng đơn theo ngày mua. Tiền cọc giữ ở ngày mới nhất, cài đặt gửi giữ nguyên.
+    @discardableResult
+    func splitByDay(_ o: Order) -> Bool {
+        guard let fresh = order(id: o.id), Self.canRegroup(fresh),
+              let idx = customers.firstIndex(where: { $0.id == fresh.customer.id }) else { return false }
+        let cal = Calendar.current
+        let days = Set(fresh.items.map { cal.startOfDay(for: $0.ts) })
+        guard days.count >= 2, let newest = days.max() else { return false }
+        var groups: [Date: String] = [:]
+        for d in days { groups[d] = "split-" + UUID().uuidString.prefix(8).lowercased() }
+        let ids = Set(fresh.items.map(\.id))
+        for ii in customers[idx].items.indices where ids.contains(customers[idx].items[ii].id) {
+            let d = cal.startOfDay(for: customers[idx].items[ii].ts)
+            customers[idx].items[ii].groupId = groups[d]
+            if customers[idx].items[ii].ship != nil {
+                if d != newest { customers[idx].items[ii].ship?.deposit = 0 }
+                customers[idx].items[ii].ship?.codOverride = nil
+                customers[idx].items[ii].ship?.goodsOverride = nil
+            }
+        }
+        touchCustomer(fresh.customer.id)
+        saveAsync()
+        return true
+    }
+
     /// Chưa kết nối Viettel Post: duyệt xong chuyển thẳng Đang giao (shop tự gửi), không qua Chờ gửi.
     /// Ghi như đã xuất (`exported`) nên bảng Duyệt đơn vẫn có "Hoàn tác xuất" để đưa về Chờ gửi khi lỡ tay.
     func approveAndShip(_ orderIds: [String], base: ShipInfo, dropped: [String] = [], at now: Date = Clock.now) {

@@ -712,10 +712,10 @@ struct CustomerDetailView: View {
     let customerId: String
     @EnvironmentObject var store: Store
     @EnvironmentObject var ui: AppUI
-    /// Các ngày đang mở trong lịch sử mua hàng (đầu ngày).
-    @State private var openDays: Set<Date> = []
-    /// Các ngày đang tick ô vuông để gộp đơn (đầu ngày).
-    @State private var pickedDays: Set<Date> = []
+    /// Các dòng đang mở trong lịch sử mua hàng (id của `DayGroup`).
+    @State private var openDays: Set<String> = []
+    /// Các dòng đang tick ô vuông để gộp đơn (id của `DayGroup`).
+    @State private var pickedDays: Set<String> = []
 
     var body: some View {
         SubPage(title: "Hồ sơ khách hàng") {
@@ -736,7 +736,7 @@ struct CustomerDetailView: View {
                 .safeAreaInset(edge: .bottom) {
                     let picked = pickedOrders(groups)
                     if !picked.isEmpty {
-                        mergeBar(picked, days: groups.filter { pickedDays.contains($0.day) && !pendingIn($0).isEmpty }.count)
+                        mergeBar(picked)
                             .padding(.horizontal, Metrics.gutter - 4)
                             .padding(.bottom, 8)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -878,34 +878,78 @@ struct CustomerDetailView: View {
         .padding(.vertical, 10)
     }
 
-    /// Các đơn của khách trong một ngày. Mỗi đơn vẫn đứng riêng, không gộp.
+    /// Một dòng của Lịch sử mua hàng: các đơn của khách trong một ngày (mỗi đơn đứng riêng),
+    /// hoặc một đơn đã gộp từ nhiều ngày (dòng "T2 30/11 + T3 1/12").
     private struct DayGroup: Identifiable {
-        let day: Date
+        let id: String
+        /// Các ngày của dòng, mới nhất trước. Dòng ngày thường chỉ có một ngày.
+        let days: [Date]
         let orders: [Order]
-        var id: Date { day }
+        var day: Date { days[0] }
+        var merged: Bool { days.count > 1 }
         var total: Int { orders.reduce(0) { $0 + $1.total } }
+        var lastTs: Date { orders.map(\.lastTs).max() ?? day }
     }
 
     private func dayGroups(_ orders: [Order]) -> [DayGroup] {
         let cal = Calendar.current
-        return Dictionary(grouping: orders) { cal.startOfDay(for: $0.lastTs) }
-            .map { day, list in DayGroup(day: day, orders: list.sorted { $0.lastTs > $1.lastTs }) }
-            .sorted { $0.day > $1.day }
+        var rows: [DayGroup] = []
+        var plain: [Order] = []
+        for o in orders {
+            let days = Set(o.items.map { cal.startOfDay(for: $0.ts) })
+            if o.key.hasPrefix(Store.mergePrefix) && days.count > 1 {
+                rows.append(DayGroup(id: o.id, days: days.sorted(by: >), orders: [o]))
+            } else {
+                plain.append(o)
+            }
+        }
+        rows += Dictionary(grouping: plain) { cal.startOfDay(for: $0.lastTs) }
+            .map { day, list in
+                DayGroup(id: "day-\(Int(day.timeIntervalSince1970))", days: [day], orders: list.sorted { $0.lastTs > $1.lastTs })
+            }
+        return rows.sorted { ($0.day, $0.lastTs) > ($1.day, $1.lastTs) }
     }
 
-    /// Đơn chưa gửi trong ngày: chỉ những đơn này gộp được (đơn đã gửi đi thì gói hàng và tiền thu hộ đã chốt).
+    /// "T2 30/11 + T3 1/12"; từ 3 ngày: "30/11 → 2/12 · 3 ngày".
+    private func rowTitle(_ g: DayGroup) -> String {
+        let asc = g.days.reversed()
+        if asc.count <= 2 {
+            return asc.map { "\(weekdayLabel($0)) \(shortDate($0))" }.joined(separator: " + ")
+        }
+        return "\(shortDate(asc.first ?? g.day)) → \(shortDate(g.day)) · \(asc.count) ngày"
+    }
+
+    /// Đơn chưa gửi trong dòng: chỉ những đơn này gộp được (đơn đã gửi đi thì gói hàng và tiền thu hộ đã chốt).
     private func pendingIn(_ g: DayGroup) -> [Order] {
-        g.orders.filter { Vtp.state($0).isPending }
+        g.orders.filter(Store.canRegroup)
     }
 
     private func pickedOrders(_ groups: [DayGroup]) -> [Order] {
-        groups.filter { pickedDays.contains($0.day) }.flatMap { pendingIn($0) }
+        groups.filter { pickedDays.contains($0.id) }.flatMap { pendingIn($0) }
     }
 
-    /// Thanh nổi khi tick ngày: tổng tiền, số đơn, số sản phẩm và nút Gộp đơn (từ 2 ngày) / Duyệt đơn (1 ngày).
-    private func mergeBar(_ picked: [Order], days: Int) -> some View {
+    /// Các món mua trong một ngày.
+    private struct DaySlice: Identifiable {
+        let day: Date
+        let items: [OrderItem]
+        var id: Date { day }
+        var products: Int { items.reduce(0) { $0 + max($1.qty, 1) } }
+        var total: Int { items.reduce(0) { $0 + $1.lineTotal } }
+    }
+
+    /// Món của các đơn chia theo ngày mua, ngày cũ trước.
+    private func itemsByDay(_ orders: [Order]) -> [DaySlice] {
+        let cal = Calendar.current
+        return Dictionary(grouping: orders.flatMap(\.items)) { cal.startOfDay(for: $0.ts) }
+            .map { DaySlice(day: $0.key, items: $0.value.sorted { $0.ts < $1.ts }) }
+            .sorted { $0.day < $1.day }
+    }
+
+    /// Thanh nổi khi tick ngày: tổng tiền, số đơn, số sản phẩm và nút Gộp (từ 2 đơn) / Duyệt đơn (1 đơn).
+    private func mergeBar(_ picked: [Order]) -> some View {
         let total = picked.reduce(0) { $0 + $1.total }
         let products = picked.reduce(0) { $0 + $1.productCount }
+        let days = itemsByDay(picked).count
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 T(money(total), 19, .heavy, .white, track: -0.3).lineLimit(1).minimumScaleFactor(0.8)
@@ -920,13 +964,15 @@ struct CustomerDetailView: View {
             }
             .buttonStyle(.plain)
             Button {
-                // Mở bảng Duyệt đơn theo đơn mới nhất, tick sẵn đúng các đơn đã chọn: xác nhận là chung một vận đơn.
-                guard let focus = picked.max(by: { $0.lastTs < $1.lastTs }) else { return }
-                let ids = Set(picked.map(\.id))
-                pickedDays = []
-                ui.present(dim: 0.42) { ShipReviewSheet(orderId: focus.id, preselect: ids) }
+                if picked.count >= 2 {
+                    confirmMerge(picked)
+                } else if let only = picked.first {
+                    // Một đơn thì không có gì để gộp: mở bảng Duyệt đơn của đơn đó.
+                    pickedDays = []
+                    ui.present(dim: 0.42) { ShipReviewSheet(orderId: only.id, preselect: [only.id]) }
+                }
             } label: {
-                T(days >= 2 ? "Gộp đơn ›" : "Duyệt đơn ›", 15, .bold, .white)
+                T(picked.count >= 2 ? "Gộp ›" : "Duyệt đơn ›", 15, .bold, .white)
                     .padding(.horizontal, 18)
                     .frame(height: 44)
                     .background(Capsule().fill(Theme.accent))
@@ -941,21 +987,81 @@ struct CustomerDetailView: View {
         .shadow(color: Color.black.opacity(0.25), radius: 14, x: 0, y: 8)
     }
 
+    /// Hỏi lại một lần rồi gộp thật thành 1 đơn: từng ngày bao nhiêu sản phẩm, bao nhiêu tiền, tổng chung.
+    private func confirmMerge(_ picked: [Order]) {
+        let byDay = itemsByDay(picked)
+        let products = picked.reduce(0) { $0 + $1.productCount }
+        let total = picked.reduce(0) { $0 + $1.total }
+        var lines = byDay.map { "\(weekdayLabel($0.day)) \(shortDate($0.day)) · \($0.products) sp · \(money($0.total))" }
+        lines.append("Tổng \(products) sản phẩm · \(money(total))")
+        var message = lines.joined(separator: "\n") + "\n\nGửi chung 1 vận đơn, tiền thu hộ cộng lại."
+        let states = Set(picked.map { Vtp.state($0) })
+        if states.contains(.ready) && states.count > 1 {
+            message += " Đơn gộp vào Chờ gửi theo cài đặt đã duyệt."
+        }
+        if picked.contains(where: { ($0.ship?.draftCode ?? "").isEmpty == false }) {
+            message += "\nNháp Viettel Post của khách sẽ cần đẩy lại theo đơn mới."
+        }
+        let title = byDay.count >= 2 ? "Gộp \(byDay.count) ngày thành 1 đơn?" : "Gộp \(picked.count) đơn thành 1 đơn?"
+        let store = self.store, ui = self.ui
+        ui.confirm = ConfirmItem(title: title, message: message, action: "Gộp", destructive: false) {
+            guard let merged = store.mergeOrders(picked) else {
+                ui.notify("Chưa gộp được: có đơn vừa được gửi đi hoặc đã đổi. Mở lại hồ sơ khách rồi thử lại.")
+                return
+            }
+            withAnimation(.easeOut(duration: 0.2)) {
+                pickedDays = []
+                openDays.insert(merged)
+            }
+            ui.notify("Đã gộp thành 1 đơn · \(products) sản phẩm · \(money(total)).")
+        }
+    }
+
+    /// Tách đơn đã gộp về từng ngày như trước khi gộp.
+    private func confirmSplit(_ o: Order) {
+        let byDay = itemsByDay([o])
+        let lines = byDay.map { "\(weekdayLabel($0.day)) \(shortDate($0.day)) · \($0.products) sp · \(money($0.total))" }
+        let store = self.store, ui = self.ui
+        ui.confirm = ConfirmItem(title: "Tách lại theo ngày?",
+                                 message: "Đơn \(money(o.total)) chia lại thành \(byDay.count) đơn:\n" + lines.joined(separator: "\n"),
+                                 action: "Tách", destructive: false) {
+            if store.splitByDay(o) {
+                ui.notify("Đã tách lại thành \(byDay.count) đơn theo ngày.")
+            } else {
+                ui.notify("Chưa tách được: đơn đã gửi đi hoặc đã có vận đơn.")
+            }
+        }
+    }
+
     private func historyCard(_ orders: [Order], _ groups: [DayGroup]) -> some View {
-        VStack(spacing: 0) {
+        let dayCount = Set(groups.flatMap(\.days)).count
+        return VStack(spacing: 0) {
             HStack {
                 T("Lịch sử mua hàng", 15, .bold)
                 Spacer()
-                T("\(orders.count) đơn · \(groups.count) ngày", 12, .medium, Theme.muted)
+                T("\(orders.count) đơn · \(dayCount) ngày", 12, .medium, Theme.muted)
             }
             .padding(.bottom, 5)
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, g in
                 if index > 0 { HairLine() }
                 dayHeader(g)
-                if openDays.contains(g.day) {
+                if openDays.contains(g.id) {
                     VStack(spacing: 8) {
                         ForEach(g.orders) { o in
                             Button { ui.push(.order(o.id)) } label: { orderBox(o) }.buttonStyle(.plain)
+                        }
+                        if g.merged, let o = g.orders.first, Store.canRegroup(o) {
+                            HStack {
+                                Spacer()
+                                Button { confirmSplit(o) } label: {
+                                    T("Tách lại theo ngày", 12.5, .bold, Theme.accentDeep)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 32)
+                                        .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.4), lineWidth: 1.5))
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(.bottom, 10)
@@ -968,17 +1074,18 @@ struct CustomerDetailView: View {
         .cardStyle(20)
     }
 
-    /// Một dòng ngày: ô vuông để chọn gộp, phần còn lại ấn để mở / đóng các đơn của ngày đó.
+    /// Một dòng: ô vuông để chọn gộp, phần còn lại ấn để mở / đóng các đơn của dòng đó.
     private func dayHeader(_ g: DayGroup) -> some View {
-        let open = openDays.contains(g.day)
+        let open = openDays.contains(g.id)
         let canPick = !pendingIn(g).isEmpty
-        let picked = canPick && pickedDays.contains(g.day)
+        let picked = canPick && pickedDays.contains(g.id)
         let products = g.orders.reduce(0) { $0 + $1.productCount }
+        let today = g.days.contains { Clock.isToday($0) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) {
-                        if picked { pickedDays.remove(g.day) } else { pickedDays.insert(g.day) }
+                        if picked { pickedDays.remove(g.id) } else { pickedDays.insert(g.id) }
                     }
                 } label: {
                     PickBox(on: picked, enabled: canPick)
@@ -990,14 +1097,14 @@ struct CustomerDetailView: View {
                 .disabled(!canPick)
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) {
-                        if open { openDays.remove(g.day) } else { openDays.insert(g.day) }
+                        if open { openDays.remove(g.id) } else { openDays.insert(g.id) }
                     }
                 } label: {
                     HStack(spacing: 8) {
                         Icon(name: open ? .chevronDown : .chevronRight, size: 14, weight: 2.6, color: open ? Theme.accentDeep : Theme.muted)
                             .frame(width: 16)
-                        T("\(weekdayLabel(g.day)) \(shortDate(g.day))", 15, .heavy, Theme.ink, track: -0.4).lineLimit(1)
-                        if Clock.isToday(g.day) {
+                        T(rowTitle(g), 15, .heavy, Theme.ink, track: -0.4).lineLimit(1).minimumScaleFactor(0.75)
+                        if today && !g.merged {
                             T("· hôm nay", 12, .medium, Theme.muted).lineLimit(1)
                         }
                         Spacer(minLength: 4)
@@ -1009,7 +1116,16 @@ struct CustomerDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            // Đang chọn gộp: nói rõ vì sao ngày này không tick được.
+            if g.merged {
+                HStack(spacing: 6) {
+                    Badge(text: "Đã gộp", color: Theme.green, fill: Theme.greenSoft)
+                    if today { T("· hôm nay", 11.5, .medium, Theme.muted).lineLimit(1) }
+                }
+                .padding(.leading, 32)
+                .padding(.top, -6)
+                .padding(.bottom, 8)
+            }
+            // Đang chọn gộp: nói rõ vì sao dòng này không tick được.
             if !canPick && !pickedDays.isEmpty {
                 T("Đã gửi đi, không gộp được", 11.5, .bold, Theme.gomInk)
                     .padding(.leading, 32)
@@ -1019,12 +1135,15 @@ struct CustomerDetailView: View {
         }
     }
 
-    /// Một đơn riêng trong ngày: phiên, giờ, trạng thái và các món.
+    /// Một đơn: phiên, giờ, trạng thái và các món. Đơn có món từ nhiều ngày (đã gộp) thì chia mục theo ngày mua.
     private func orderBox(_ o: Order) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let byDay = itemsByDay([o])
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 T(sessionTitle(o), 14, .bold).lineLimit(1)
-                T(timeText(o.lastTs), 12, .medium, Theme.muted).fixedSize()
+                if byDay.count <= 1 {
+                    T(timeText(o.lastTs), 12, .medium, Theme.muted).fixedSize()
+                }
                 Spacer(minLength: 4)
                 if VtpTrack.isReturned(o) {
                     Badge(text: "Hoàn về", color: Theme.red, fill: Theme.redSoft)
@@ -1032,17 +1151,29 @@ struct CustomerDetailView: View {
                     StatusBadge(status: o.status)
                 }
             }
-            ForEach(o.items) { it in
-                HStack(spacing: 6) {
-                    T(it.productLabel, 13, .semibold).lineLimit(1)
-                    T("× \(max(it.qty, 1))", 12, .medium, Theme.muted).fixedSize()
-                    Spacer(minLength: 4)
-                    T(money(it.lineTotal), 13, .semibold).lineLimit(1).fixedSize()
+            if byDay.count > 1 {
+                ForEach(byDay) { d in
+                    if d.day != byDay.first?.day {
+                        Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 2)
+                    }
+                    HStack(spacing: 6) {
+                        T("\(weekdayLabel(d.day)) \(shortDate(d.day))", 12.5, .heavy, Theme.accentDeep)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Theme.card))
+                            .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.3), lineWidth: 1))
+                        T(timeText(d.items.first?.ts ?? d.day), 12, .medium, Theme.muted).fixedSize()
+                        Spacer(minLength: 4)
+                        T("\(d.products) sp · \(money(d.total))", 12.5, .bold, Theme.muted).lineLimit(1).fixedSize()
+                    }
+                    ForEach(d.items) { it in itemLine(it) }
                 }
+            } else {
+                ForEach(o.items) { it in itemLine(it) }
             }
             if o.items.count > 1 {
                 HStack {
-                    T("Tổng", 13, .medium, Theme.muted)
+                    T(byDay.count > 1 ? "Tổng \(o.productCount) sản phẩm" : "Tổng", 13, .medium, Theme.muted)
                     Spacer()
                     T(money(o.total), 14, .heavy).lineLimit(1).fixedSize()
                 }
@@ -1054,6 +1185,15 @@ struct CustomerDetailView: View {
         .cardStyle(14, fill: Theme.field)
         .padding(.leading, 24)
         .contentShape(Rectangle())
+    }
+
+    private func itemLine(_ it: OrderItem) -> some View {
+        HStack(spacing: 6) {
+            T(it.productLabel, 13, .semibold).lineLimit(1)
+            T("× \(max(it.qty, 1))", 12, .medium, Theme.muted).fixedSize()
+            Spacer(minLength: 4)
+            T(money(it.lineTotal), 13, .semibold).lineLimit(1).fixedSize()
+        }
     }
 
     /// "Phiên tối" theo phiên live của đơn; đơn tạo tay không thuộc phiên nào.

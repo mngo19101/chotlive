@@ -98,6 +98,38 @@ final class VtpFlowTests: XCTestCase {
         XCTAssertNil(store.customers.first { $0.uniqueId == "khach1" }, "Hết đơn thì bỏ luôn khách")
     }
 
+    /// Hồ sơ khách: gộp 2 ngày thành 1 đơn (giữ cài đặt đã duyệt, cọc không nhân đôi), rồi tách lại theo ngày.
+    func testMergeTwoDaysThenSplitBack() throws {
+        let store = Store(account: "acc1", directory: dir, defaults: defaults)
+        defer { store.save() }
+        let today = Date()
+        let yesterday = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: today))
+        _ = store.saveToCustomer(LiveComment(id: "m1", uniqueId: "khach1", userId: "", nickname: "Khách 1", text: "Chốt 75", ts: yesterday, price: 75_000))
+        _ = store.saveToCustomer(LiveComment(id: "m2", uniqueId: "khach1", userId: "", nickname: "Khách 1", text: "Chốt 40", ts: today, price: 40_000))
+        let before = store.allOrders()
+        XCTAssertEqual(before.count, 2, "Hai ngày là hai đơn")
+        let older = try XCTUnwrap(before.first { $0.total == 75_000 })
+        var base = ShipInfo(pay: "cod")
+        base.deposit = 10_000
+        store.approve([older.id], state: .ready, base: base)
+
+        let mergedId = try XCTUnwrap(store.mergeOrders(store.allOrders()))
+        let merged = store.allOrders()
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.id, mergedId)
+        XCTAssertTrue(mergedId.contains("|" + Store.mergePrefix))
+        XCTAssertEqual(merged.first?.total, 115_000)
+        XCTAssertEqual(merged.first.map { Vtp.state($0) }, .ready, "Đơn gộp theo đơn đã duyệt: vào Chờ gửi")
+        XCTAssertEqual(merged.first?.items.compactMap { $0.ship?.deposit }, [10_000, 10_000], "Cùng một cọc trên mọi món của đơn")
+        XCTAssertEqual(store.readyGroups().first?.orders.count, 1)
+
+        XCTAssertTrue(store.splitByDay(try XCTUnwrap(merged.first)))
+        let back = store.allOrders().sorted { $0.lastTs < $1.lastTs }
+        XCTAssertEqual(back.map(\.total), [75_000, 40_000])
+        XCTAssertEqual(back.map { $0.ship?.deposit ?? 0 }, [0, 10_000], "Cọc giữ ở ngày mới nhất, không nhân đôi")
+        XCTAssertFalse(store.splitByDay(back[0]), "Đơn một ngày không có gì để tách")
+    }
+
     // MARK: Tem PDF → ảnh máy in
 
     /// PDF khổ A4 có một khối đen cỡ tem A6 ở giữa trang.
