@@ -300,8 +300,11 @@ func confirmDelete(_ o: Order, store: Store, ui: AppUI, then: @escaping () -> Vo
         ui.notify("Đơn đang có vận đơn \(VtpTrack.pretty(code)). Huỷ vận đơn ở chi tiết đơn trước rồi mới xoá đơn.")
         return
     }
-    ui.confirm = ConfirmItem(title: "Xoá đơn của \(o.customer.displayName)?",
-                             message: "Không thể khôi phục sau khi xoá.", action: "Xoá đơn") {
+    // Ghi rõ là xoá cả đơn: người bán từng bấm nút này để bỏ một món báo đỏ và mất hết đơn.
+    ui.confirm = ConfirmItem(title: "Xoá cả đơn của \(o.customer.displayName)?",
+                             message: "Xoá hết \(o.productCount) món · \(money(o.total)). Không thể khôi phục sau khi xoá."
+                                + (o.items.count > 1 ? "\n\nChỉ muốn bỏ một món thì dùng nút “Xoá món” trên dòng món đó." : ""),
+                             action: "Xoá cả đơn") {
         store.deleteOrder(o)
         then()
     }
@@ -567,6 +570,23 @@ struct OrderDetailView: View {
         .cardStyle(20)
     }
 
+    /// "Xoá món" trên dòng báo đỏ: chỉ bỏ món đó. Món duy nhất thì đơn hết món nên đóng trang đơn.
+    private func removeItem(_ r: ProductRow) {
+        let o = r.order
+        if let code = VtpTrack.code(o), o.status != .delivered {
+            ui.notify("Đơn đang có vận đơn \(VtpTrack.pretty(code)), tiền thu hộ đã gửi Viettel Post. Huỷ vận đơn trước rồi mới bỏ món.")
+            return
+        }
+        let last = o.items.count <= 1
+        ui.confirm = ConfirmItem(title: "Bỏ món “\(r.item.productLabel)” khỏi đơn?",
+                                 message: last ? "Đây là món duy nhất của đơn nên đơn cũng bị xoá."
+                                    : "Chỉ bỏ món này. \(o.items.count - 1) món còn lại của đơn giữ nguyên.",
+                                 action: "Bỏ món") {
+            store.deleteItem(customerId: o.customer.id, itemId: r.item.id)
+            if last { ui.pop() }
+        }
+    }
+
     /// Món chưa có giá (đơn 0 ₫, tem in ra không có giá): viền đỏ, nút Nhập giá mở màn sửa đơn.
     private func unpricedRow(_ r: ProductRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -583,6 +603,16 @@ struct OrderDetailView: View {
                 Icon(name: .tag, size: 14, weight: 2.3, color: Theme.red)
                 T("Chưa có giá", 12, .semibold, Theme.red)
                 Spacer(minLength: 6)
+                // Bỏ riêng bình luận báo đỏ này, không đụng các món khác của đơn.
+                Button { removeItem(r) } label: {
+                    T("Xoá món", 12.5, .bold, Theme.muted)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.field))
+                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
                 Button { ui.push(.orderEdit(r.order.id)) } label: {
                     T("Nhập giá", 12.5, .bold, Theme.red)
                         .padding(.horizontal, 12)
