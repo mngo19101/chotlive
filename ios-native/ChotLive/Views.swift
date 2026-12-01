@@ -725,7 +725,6 @@ struct CustomerDetailView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: Metrics.gap) {
                         profileCard(c, orderCount: orders.count)
-                        labelCard(c)
                         addressCard(c)
                         historyCard(orders, groups)
                     }
@@ -750,51 +749,39 @@ struct CustomerDetailView: View {
         }
     }
 
-    /// Chọn nhãn tay (thắng nhãn tự tính) và đánh dấu Bom hàng.
-    private func labelCard(_ c: Customer) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                T("Nhãn khách", 16, .bold)
-                Spacer(minLength: 8)
-                T(c.manualLabel == nil ? "Tự động theo lịch sử mua" : "Đang chọn tay", 12, .medium, Theme.muted).lineLimit(1)
-            }
-            HStack(spacing: 6) {
-                labelChip("Tự động", on: c.manualLabel == nil) { store.setLabel(nil, customerId: c.id) }
+    /// Nhãn cạnh tên khách: bấm vào để chọn nhãn tay (thắng nhãn tự tính) hoặc bật / tắt Bom hàng.
+    private func labelMenu(_ c: Customer) -> some View {
+        Menu {
+            Section("Nhãn khách") {
+                menuRow(c.autoLabel.map { "Tự động · \($0.text)" } ?? "Tự động", on: c.manualLabel == nil) {
+                    store.setLabel(nil, customerId: c.id)
+                }
                 ForEach(CustomerLabel.allCases) { l in
-                    labelChip(l.text, on: c.manualLabel == l) { store.setLabel(l, customerId: c.id) }
+                    menuRow(l.text, on: c.manualLabel == l) { store.setLabel(l, customerId: c.id) }
                 }
             }
-            HairLine()
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    T("Bom hàng", 15, .bold, c.isBom ? Theme.red : Theme.ink)
-                    T("Hiện nhãn đỏ “Bom hàng” cạnh tên khi khách bình luận", 12, .medium, Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Toggle("", isOn: Binding(get: { c.isBom }, set: { store.setBom($0, customerId: c.id) }))
-                    .labelsHidden()
-                    .tint(CustomerBadges.bomFill)
+            Section("Hiện nhãn đỏ cạnh tên khi khách bình luận") {
+                menuRow("Bom hàng", on: c.isBom) { store.setBom(!c.isBom, customerId: c.id) }
             }
-        }
-        .padding(.horizontal, 17)
-        .padding(.vertical, 16)
-        .cardStyle(20)
-    }
-
-    private func labelChip(_ text: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            T(text, 13, .bold, on ? Theme.card : Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(Capsule().fill(on ? Theme.ink : Theme.field))
-                .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.line, lineWidth: 1))
-                .contentShape(Capsule())
+        } label: {
+            HStack(spacing: 4) {
+                if c.shownLabel == nil && !c.isBom {
+                    Badge(text: "Gắn nhãn", color: Theme.muted, fill: Theme.field)
+                } else {
+                    CustomerBadges(label: c.shownLabel, bom: c.isBom)
+                }
+                Icon(name: .chevronDown, size: 11, weight: 2.6, color: Theme.muted)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func menuRow(_ text: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if on { Label(text, systemImage: "checkmark") } else { Text(text) }
+        }
     }
 
     private func profileCard(_ c: Customer, orderCount: Int) -> some View {
@@ -804,8 +791,9 @@ struct CustomerDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 10) {
                         T(c.displayName, 18, .bold).lineLimit(1).minimumScaleFactor(0.8)
-                        CustomerBadges(label: c.shownLabel, bom: c.isBom)
+                        labelMenu(c).fixedSize()
                     }
+                    .padding(.vertical, -8)
                     T("@" + c.uniqueId, 13, .medium, Theme.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -917,6 +905,13 @@ struct CustomerDetailView: View {
             return asc.map { "\(weekdayLabel($0)) \(shortDate($0))" }.joined(separator: " + ")
         }
         return "\(shortDate(asc.first ?? g.day)) → \(shortDate(g.day)) · \(asc.count) ngày"
+    }
+
+    private func rowTitleText(_ g: DayGroup) -> some View {
+        T(rowTitle(g), 15, .heavy, Theme.ink, track: -0.4)
+            .lineLimit(1)
+            .minimumScaleFactor(g.merged ? 0.7 : 1)
+            .fixedSize(horizontal: !g.merged, vertical: false)
     }
 
     /// Đơn chưa gửi trong dòng: chỉ những đơn này gộp được (đơn đã gửi đi thì gói hàng và tiền thu hộ đã chốt).
@@ -1103,12 +1098,22 @@ struct CustomerDetailView: View {
                     HStack(spacing: 8) {
                         Icon(name: open ? .chevronDown : .chevronRight, size: 14, weight: 2.6, color: open ? Theme.accentDeep : Theme.muted)
                             .frame(width: 16)
-                        T(rowTitle(g), 15, .heavy, Theme.ink, track: -0.4).lineLimit(1).minimumScaleFactor(0.75)
-                        if today && !g.merged {
-                            T("· hôm nay", 12, .medium, Theme.muted).lineLimit(1)
+                        // Ngày luôn đọc đủ; chật thì bỏ "· hôm nay" thay vì cắt thành "T3 1… · hôm…".
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                rowTitleText(g)
+                                if today && !g.merged {
+                                    T("· hôm nay", 12, .medium, Theme.muted).lineLimit(1).fixedSize()
+                                }
+                            }
+                            rowTitleText(g)
                         }
+                        .layoutPriority(1)
                         Spacer(minLength: 4)
-                        Badge(text: "\(g.orders.count) đơn · \(products) sp", color: Theme.accentDeep, fill: Theme.peachSoft)
+                        // Dòng đã gộp luôn là 1 đơn: chỉ ghi số sản phẩm để ngày gộp đủ chỗ.
+                        Badge(text: g.merged ? "\(products) sp" : "\(g.orders.count) đơn · \(products) sp",
+                              color: Theme.accentDeep, fill: Theme.peachSoft)
+                            .fixedSize()
                         T(money(g.total), 14, .heavy).lineLimit(1).fixedSize()
                     }
                     .padding(.vertical, 11)
