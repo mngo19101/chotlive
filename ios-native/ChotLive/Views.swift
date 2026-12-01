@@ -714,20 +714,33 @@ struct CustomerDetailView: View {
     @EnvironmentObject var ui: AppUI
     /// Các ngày đang mở trong lịch sử mua hàng (đầu ngày).
     @State private var openDays: Set<Date> = []
+    /// Các ngày đang tick ô vuông để gộp đơn (đầu ngày).
+    @State private var pickedDays: Set<Date> = []
 
     var body: some View {
         SubPage(title: "Hồ sơ khách hàng") {
             if let c = store.customers.first(where: { $0.id == customerId }) {
                 let orders = store.orders(of: c)
+                let groups = dayGroups(orders)
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: Metrics.gap) {
                         profileCard(c, orderCount: orders.count)
                         labelCard(c)
                         addressCard(c)
-                        historyCard(orders)
+                        historyCard(orders, groups)
                     }
                     .padding(.horizontal, Metrics.gutter)
                     .padding(.bottom, 16)
+                }
+                // Thanh Gộp đơn nổi ở dưới; danh sách tự chừa chỗ để dòng cuối không bị che.
+                .safeAreaInset(edge: .bottom) {
+                    let picked = pickedOrders(groups)
+                    if !picked.isEmpty {
+                        mergeBar(picked, days: groups.filter { pickedDays.contains($0.day) && !pendingIn($0).isEmpty }.count)
+                            .padding(.horizontal, Metrics.gutter - 4)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
             } else {
                 Spacer()
@@ -880,9 +893,56 @@ struct CustomerDetailView: View {
             .sorted { $0.day > $1.day }
     }
 
-    private func historyCard(_ orders: [Order]) -> some View {
-        let groups = dayGroups(orders)
-        return VStack(spacing: 0) {
+    /// Đơn chưa gửi trong ngày: chỉ những đơn này gộp được (đơn đã gửi đi thì gói hàng và tiền thu hộ đã chốt).
+    private func pendingIn(_ g: DayGroup) -> [Order] {
+        g.orders.filter { Vtp.state($0).isPending }
+    }
+
+    private func pickedOrders(_ groups: [DayGroup]) -> [Order] {
+        groups.filter { pickedDays.contains($0.day) }.flatMap { pendingIn($0) }
+    }
+
+    /// Thanh nổi khi tick ngày: tổng tiền, số đơn, số sản phẩm và nút Gộp đơn (từ 2 ngày) / Duyệt đơn (1 ngày).
+    private func mergeBar(_ picked: [Order], days: Int) -> some View {
+        let total = picked.reduce(0) { $0 + $1.total }
+        let products = picked.reduce(0) { $0 + $1.productCount }
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                T(money(total), 19, .heavy, .white, track: -0.3).lineLimit(1).minimumScaleFactor(0.8)
+                T("\(days) ngày · \(picked.count) đơn · \(products) sản phẩm", 12.5, .medium, Color(hex: 0xC9CED8))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { pickedDays = [] }
+            } label: {
+                T("Bỏ chọn", 12.5, .bold, Color(hex: 0xC9CED8)).padding(.horizontal, 4).frame(height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                // Mở bảng Duyệt đơn theo đơn mới nhất, tick sẵn đúng các đơn đã chọn: xác nhận là chung một vận đơn.
+                guard let focus = picked.max(by: { $0.lastTs < $1.lastTs }) else { return }
+                let ids = Set(picked.map(\.id))
+                pickedDays = []
+                ui.present(dim: 0.42) { ShipReviewSheet(orderId: focus.id, preselect: ids) }
+            } label: {
+                T(days >= 2 ? "Gộp đơn ›" : "Duyệt đơn ›", 15, .bold, .white)
+                    .padding(.horizontal, 18)
+                    .frame(height: 44)
+                    .background(Capsule().fill(Theme.accent))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(hex: 0x14181F)))
+        .shadow(color: Color.black.opacity(0.25), radius: 14, x: 0, y: 8)
+    }
+
+    private func historyCard(_ orders: [Order], _ groups: [DayGroup]) -> some View {
+        VStack(spacing: 0) {
             HStack {
                 T("Lịch sử mua hàng", 15, .bold)
                 Spacer()
@@ -908,29 +968,55 @@ struct CustomerDetailView: View {
         .cardStyle(20)
     }
 
-    /// Một dòng ngày: ấn để mở / đóng các đơn của ngày đó.
+    /// Một dòng ngày: ô vuông để chọn gộp, phần còn lại ấn để mở / đóng các đơn của ngày đó.
     private func dayHeader(_ g: DayGroup) -> some View {
         let open = openDays.contains(g.day)
-        return Button {
-            withAnimation(.easeOut(duration: 0.2)) {
-                if open { openDays.remove(g.day) } else { openDays.insert(g.day) }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Icon(name: open ? .chevronDown : .chevronRight, size: 14, weight: 2.6, color: open ? Theme.accentDeep : Theme.muted)
-                    .frame(width: 16)
-                T("\(weekdayLabel(g.day)) \(shortDate(g.day))", 15, .heavy, Theme.ink, track: -0.4).lineLimit(1)
-                if Clock.isToday(g.day) {
-                    T("· hôm nay", 12, .medium, Theme.muted).lineLimit(1)
+        let canPick = !pendingIn(g).isEmpty
+        let picked = canPick && pickedDays.contains(g.day)
+        let products = g.orders.reduce(0) { $0 + $1.productCount }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        if picked { pickedDays.remove(g.day) } else { pickedDays.insert(g.day) }
+                    }
+                } label: {
+                    PickBox(on: picked, enabled: canPick)
+                        .padding(.trailing, 10)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
-                Badge(text: "\(g.orders.count) đơn", color: Theme.accentDeep, fill: Theme.peachSoft)
-                T(money(g.total), 14, .heavy).lineLimit(1).fixedSize()
+                .buttonStyle(.plain)
+                .disabled(!canPick)
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        if open { openDays.remove(g.day) } else { openDays.insert(g.day) }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Icon(name: open ? .chevronDown : .chevronRight, size: 14, weight: 2.6, color: open ? Theme.accentDeep : Theme.muted)
+                            .frame(width: 16)
+                        T("\(weekdayLabel(g.day)) \(shortDate(g.day))", 15, .heavy, Theme.ink, track: -0.4).lineLimit(1)
+                        if Clock.isToday(g.day) {
+                            T("· hôm nay", 12, .medium, Theme.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Badge(text: "\(g.orders.count) đơn · \(products) sp", color: Theme.accentDeep, fill: Theme.peachSoft)
+                        T(money(g.total), 14, .heavy).lineLimit(1).fixedSize()
+                    }
+                    .padding(.vertical, 11)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
+            // Đang chọn gộp: nói rõ vì sao ngày này không tick được.
+            if !canPick && !pickedDays.isEmpty {
+                T("Đã gửi đi, không gộp được", 11.5, .bold, Theme.gomInk)
+                    .padding(.leading, 32)
+                    .padding(.top, -6)
+                    .padding(.bottom, 8)
+            }
         }
-        .buttonStyle(.plain)
     }
 
     /// Một đơn riêng trong ngày: phiên, giờ, trạng thái và các món.

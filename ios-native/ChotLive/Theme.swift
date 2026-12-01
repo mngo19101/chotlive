@@ -421,6 +421,25 @@ struct Avatar: View {
     }
 }
 
+/// Ô vuông chọn (Lịch sử mua hàng: chọn ngày để gộp đơn). `enabled` false là ô xám không chọn được.
+struct PickBox: View {
+    let on: Bool
+    var enabled = true
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(on ? Theme.accent : (enabled ? Color.clear : Theme.field))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(on ? Theme.accent : (enabled ? Theme.placeholder : Theme.line), lineWidth: 2)
+            )
+            .overlay {
+                if on { Icon(name: .check, size: 13, weight: 3.4, color: .white) }
+            }
+            .frame(width: 22, height: 22)
+    }
+}
+
 /// Nhãn khách (Mới / Khách cũ / Mua nhiều) và nhãn đỏ "Bom hàng" đứng cạnh.
 /// `live`: màu "Mua nhiều" đậm hơn như hàng bình luận trong live.
 struct CustomerBadges: View {

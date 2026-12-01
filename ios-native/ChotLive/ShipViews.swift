@@ -178,6 +178,9 @@ struct ShipReviewSheet: View {
     /// Mở từ nút Sửa ở "Hàng & tiền" của một nháp vận đơn: chỉ tick sẵn đúng các đơn của nháp đó,
     /// giữ số COD đã sửa tay, và lưu xong thì quay lại nháp. nil là duyệt đơn bình thường.
     var draftIds: Set<String>? = nil
+    /// Mở từ "Gộp đơn" ở Hồ sơ khách: tick sẵn đúng các đơn này (đơn khác của khách vẫn hiện, không tick).
+    /// Khác `draftIds`: lưu xong không quay về nháp Chờ gửi.
+    var preselect: Set<String>? = nil
     @EnvironmentObject var store: Store
     @EnvironmentObject var ui: AppUI
     @EnvironmentObject var client: LiveClient
@@ -369,7 +372,7 @@ struct ShipReviewSheet: View {
         guard !loaded, let focus else { return }
         loaded = true
         // Sửa nháp: chỉ lấy các đơn của nháp, đơn khác của khách vẫn hiện nhưng không tick sẵn.
-        let own = draftIds.map { ids in pending.filter { ids.contains($0.id) } } ?? []
+        let own = (draftIds ?? preselect).map { ids in pending.filter { ids.contains($0.id) } } ?? []
         let list = own.isEmpty ? pending : own
         checked = Set(list.map(\.id))
         let pays = (list + [focus]).compactMap { $0.ship?.pay }
