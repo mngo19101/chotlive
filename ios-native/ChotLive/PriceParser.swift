@@ -18,8 +18,8 @@ enum PriceParser {
     )
     /// Số điện thoại gõ thiếu 1-2 số: "0912 345 67", "0912 3456" (đủ 8-9 số). Giống SHORT_PHONE_RE của public/js/price.js.
     private static let shortPhone = try! NSRegularExpression(pattern: #"(?<!\d)0\d{3}(?:[\s.-]{0,3}\d{2,4}){1,2}(?!\d)"#)
-    /// Ngày tháng năm: "29/11/2026" không phải giá. Giống DATE_RE của public/js/price.js.
-    private static let date = try! NSRegularExpression(pattern: #"(?<!\d)\d{1,2}/\d{1,2}/\d{2,4}(?!\d)"#)
+    /// Ngày tháng, có hoặc không có năm: "29/11/2026", "29/11" không phải giá. Giống DATE_RE của public/js/price.js.
+    private static let date = try! NSRegularExpression(pattern: #"(?<!\d)(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])(?:/\d{2,4})?(?!\d)"#)
 
     /// Thay số điện thoại và ngày tháng bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá.
     private static func maskPhones(_ s: String) -> String {
@@ -54,6 +54,9 @@ enum PriceParser {
     private static let oneOrTwoDigits = try! NSRegularExpression(pattern: #"^\d{1,2}$"#)
     /// Một chữ cái dính liền trước số ("m39"): chữ đó là một phần của mã, ghi "M39".
     private static let letterBefore = try! NSRegularExpression(pattern: #"(?<![a-z\d])[a-z]$"#)
+    /// Một chữ cái (dính liền hoặc cách một dấu cách) đứng ngay trước số: "x2", "s 2". "mã 5" không tính.
+    private static let letterDigitBefore = try! NSRegularExpression(pattern: #"(?<![a-z\d])[a-z]\s?$"#)
+    private static let oneDigit = try! NSRegularExpression(pattern: #"^\d$"#)
 
     private static func has(_ re: NSRegularExpression, _ s: String) -> Bool {
         re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
@@ -107,6 +110,8 @@ enum PriceParser {
             // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
             if digitsOnly.count >= 4 && digitsOnly.hasPrefix("0") { continue }
             if isSizeOrQty(ns, m.range, rawNum: rawNum, unit: unit) { continue }
+            // Một chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "x 2".
+            if unit.isEmpty && has(oneDigit, rawNum) && has(letterDigitBefore, ns.substring(to: m.range.location)) { continue }
 
             let isGrouped = grouped.firstMatch(in: rawNum, range: NSRange(location: 0, length: (rawNum as NSString).length)) != nil
             // "2.500k" là 2.500 nghìn; riêng "1.500tr" vẫn đọc là 1,5 triệu.

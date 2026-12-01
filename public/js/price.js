@@ -36,8 +36,8 @@ const PHONE_RE = /(?<!\d)(?:\+84[\s.-]{0,3}|0)\d{2,3}[\s.-]{0,3}\d{3,4}[\s.-]{0,
 
 /** Số điện thoại gõ thiếu 1-2 số, bắt đầu bằng "0" và 3 số: "0912 345 67", "0912 3456". Giống SHORT_PHONE của app. */
 const SHORT_PHONE_RE = /(?<!\d)0\d{3}(?:[\s.-]{0,3}\d{2,4}){1,2}(?!\d)/g;
-/** Ngày tháng năm: "29/11/2026" không phải giá. Giống DATE của app. */
-const DATE_RE = /(?<!\d)\d{1,2}\/\d{1,2}\/\d{2,4}(?!\d)/g;
+/** Ngày tháng, có hoặc không có năm: "29/11/2026", "29/11" không phải giá. Giống DATE của app. */
+const DATE_RE = /(?<!\d)(?:0?[1-9]|[12]\d|3[01])\/(?:0?[1-9]|1[0-2])(?:\/\d{2,4})?(?!\d)/g;
 
 /** Thay số điện thoại và ngày tháng bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá. */
 function maskPhones(s) {
@@ -57,6 +57,8 @@ const SIZE_QTY_BEFORE = /(?<![a-z\d])(?:size|sz|sl|so luong)\s*:?\s*$/;
 const QTY_AFTER = /^\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon)(?![a-z\d])/;
 /** Có "mã" đứng trước thì vẫn là mã: "mã 99 bộ đồ". */
 const CODE_BEFORE = /(?<![a-z\d])ma\s*$/;
+/** Một chữ cái (dính liền hoặc cách một dấu cách) đứng ngay trước số: "x2", "s 2". "mã 5" không tính. */
+const LETTER_DIGIT_BEFORE = /(?<![a-z\d])[a-z]\s?$/;
 /** Tên món giữ lại số đứng sau "mã" hoặc dính liền một chữ ("m39"). */
 const NAME_CODE_BEFORE = /(?<![a-z\d])(?:ma\s*|[a-z])$/;
 
@@ -96,6 +98,8 @@ function priceTokens(s, opts = {}) {
     // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
     if (digitsOnly.length >= 4 && digitsOnly.startsWith('0')) continue;
     if (isSizeOrQty(s, m.index, m.index + rawMatch.length, rawNum, unit)) continue;
+    // Một chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "x 2".
+    if (!unit && /^\d$/.test(rawNum) && LETTER_DIGIT_BEFORE.test(s.slice(0, m.index))) continue;
 
     const isGrouped = /^\d{1,3}(?:[.,]\d{3})+$/.test(rawNum);
     // "2.500k" là 2.500 nghìn; riêng "1.500tr" vẫn đọc là 1,5 triệu.
@@ -201,34 +205,11 @@ export function formatPhone(p) {
   return p;
 }
 
-/**
- * Trích xuất thông tin: Tên sản phẩm, Số lượng, SĐT, Loại bình luận (địa chỉ do shop tự nhập)
- */
-const QTY_UNIT = '(?:cái|chiếc|đôi|bộ|hộp|set|kg)';
-const QTY_RE = new RegExp(`(?:chốt|lấy|mua|cho em|cho e|cho chị|cho c)\\s+(\\d{1,2})(\\s*${QTY_UNIT})?(?![\\p{L}\\d])`, 'iu');
-/** "350k x2", "x 3", "×2": số lượng ghi sau chữ x. */
+/** "350k x2", "x 3", "×2": chữ x số lượng sau giá, chỉ để bỏ khỏi tên món. */
 const TIMES_QTY_RE = /(?:^|[\s\dk])[x×]\s?(\d{1,2})(?!\d)/i;
 
 /**
- * Số lượng trong bình luận. Số ngay sau "chốt/lấy/mua" chỉ là số lượng khi có chữ "cái/đôi..." đi kèm,
- * hoặc khi bỏ số đó đi vẫn còn nguyên giá: "chốt 2 áo 150k" là 2 cái, còn "chốt 99" là giá 99k, 1 cái.
- */
-function quantityOf(str) {
-  const m = QTY_RE.exec(str);
-  if (m) {
-    const n = Math.max(1, parseInt(m[1], 10));
-    if (m[2]) return n;
-    const at = m.index + m[0].length - m[1].length;
-    const rest = str.slice(0, at) + str.slice(at + m[1].length);
-    const full = parsePrice(str);
-    if (full && parsePrice(rest) === full) return n;
-  }
-  const t = timesQty(str);
-  return t ? Math.max(1, parseInt(t[1], 10)) : 1;
-}
-
-/**
- * "x2" là số lượng khi bỏ nó đi vẫn còn nguyên giá: "150kx2", "x2 350k" là 2 cái.
+ * "x2" là số lượng khi bỏ nó đi vẫn còn nguyên giá: "150kx2", "x2 350k". Chỉ dùng để bỏ "x2" khỏi tên món.
  * Đứng một mình thì "x40" là mã 40k, không phải 40 cái.
  */
 function timesQty(str) {
@@ -240,6 +221,9 @@ function timesQty(str) {
   return full && parsePrice(rest) === full ? t : null;
 }
 
+/**
+ * Trích xuất thông tin: Tên sản phẩm, Số lượng (luôn 1), SĐT, Loại bình luận (địa chỉ do shop tự nhập)
+ */
 export function extractProductInfo(comment = '', price = 0) {
   const text = String(comment).normalize('NFC').trim().slice(0, MAX_COMMENT_CHARS);
   let str = text;
@@ -253,8 +237,8 @@ export function extractProductInfo(comment = '', price = 0) {
     str = str.replace(phoneMatch[0], '').replace(/(?:s[đd]t|sdt|phone|tel|alo)[:\s]*/gi, '');
   }
 
-  // 2. Nhận diện số lượng: "chốt 2 cái", "lấy 3 đôi", "cho e 2 áo"
-  const quantity = quantityOf(str);
+  // 2. Số lượng luôn là 1, giống app iPhone và Android: "lấy 2 cái 150", "150kx2" chỉ lấy giá 150k.
+  const quantity = 1;
   const hasTimesQty = !!timesQty(str);
 
   // 3. Chỉ xoá cụm giá tiền đã nhận diện (giữ nguyên size 2, max 3).

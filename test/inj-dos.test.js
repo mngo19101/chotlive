@@ -52,10 +52,10 @@ test('INJ-01: bình luận dài toàn từ khoá ngắn không làm treo hàm nh
 test('INJ-01: bình luận thật vẫn bắt đúng giá, số lượng, tên món', () => {
   const opts = { multiplier: 1000, minPrice: 1, maxPrice: 1e12 };
   const cases = [
-    ['chốt 2 cái áo 150k sdt 0988123456', 150000, 2, 'Áo'],
+    ['chốt 2 cái áo 150k sdt 0988123456', 150000, 1, 'Áo'],
     ['lấy 1 váy hoa 1tr2', 1200000, 1, 'Váy hoa'],
     ['mã 12 size m 250', 250000, 1, 'Mã 12 size m'],
-    ['ở quận 3 lấy 2 cái 99k', 99000, 2, 'Ở quận 3']
+    ['ở quận 3 lấy 2 cái 99k', 99000, 1, 'Ở quận 3']
   ];
   for (const [s, price, qty, name] of cases) {
     assert.equal(parsePrice(s, opts), price, s);

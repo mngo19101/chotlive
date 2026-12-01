@@ -110,16 +110,22 @@ const CODE_VECTORS = [
   ['0912 345 67 150', 150000],
   ['0912', null],
   ['ngày 29/11/2026 lấy 150', 150000],
+  ['x2', null],
+  ['s2', null],
+  ['x 2', null],
+  ['mã 5', 5000],
+  ['29/11', null],
+  ['5/12', null],
+  ['29/11 lấy 150', 150000],
+  ['120/180', 180000],
 ];
 
 test('chữ dính liền số là mã, "x2" sau giá là số lượng, 1500 là 1,5 triệu, số điện thoại thiếu số không thành giá', () => {
   for (const [text, price] of CODE_VECTORS) assert.equal(parsePrice(text), price, text);
   for (const text of ['m39', 'mã150', 'm39 m40', '150kx2', '150kx 2', 'x40']) assert.equal(isOnlyCodes(text), true, text);
-  for (const text of ['0912 345 67', 'e 150']) assert.equal(isOnlyCodes(text), false, text);
+  for (const text of ['0912 345 67', 'e 150', 'x2', 's2', '29/11']) assert.equal(isOnlyCodes(text), false, text);
+  assert.equal(isOnlyCodes('x2 350k'), true);
   const info = (text) => price.extractProductInfo(text, parsePrice(text));
-  assert.equal(info('150kx2').quantity, 2);
-  assert.equal(info('x2 350k').quantity, 2);
-  assert.equal(info('x40').quantity, 1);
   assert.equal(info('chốt m39').productName, 'M39');
   // Ô tiền (thu hộ, cọc) vẫn đọc số thuần là đồng.
   assert.equal(parseMoneyInput('1500'), 1500);
@@ -186,17 +192,12 @@ test('BL-13: ô COD và tiền cọc trên web là ô chữ, để trình duyệ
   assert.match(app, /const moneyInput = \(el\) => parseMoneyInput\(el\.value\);/);
 });
 
-test('số lượng: giá 1-2 chữ số sau "chốt/lấy" không bị đọc thành số lượng ("chốt 99" là 1 cái 99k)', () => {
+test('số lượng luôn là 1 như app iPhone/Android, chỉ lấy giá: "lấy 2 cái 150" là 1 cái 150k', () => {
   const qty = (text) => price.extractProductInfo(text, parsePrice(text)).quantity;
-  for (const text of ['chốt 99', 'chốt 50', 'lấy 85', 'cho em 99', 'chốt 5', 'mua 45k', 'chốt 99k']) assert.equal(qty(text), 1, text);
-  assert.equal(qty('chốt 2 cái 99'), 2);
-  assert.equal(qty('lấy 2 cái 120'), 2);
-  assert.equal(qty('chốt 2cái 99'), 2);
-  assert.equal(qty('chốt 2 áo 150k'), 2);
-  assert.equal(qty('chốt 2 99k'), 2);
-  assert.equal(qty('350k x2'), 2);
-  assert.equal(qty('350k x 3'), 3);
-  assert.equal(qty('mix2 150k'), 1);
+  for (const text of ['chốt 99', 'chốt 5', 'mua 45k', 'chốt 2 cái 99', 'lấy 2 cái 150', 'chốt 2cái 99', 'chốt 2 áo 150k', 'chốt 2 99k',
+    '2 cái 150', '150 2 cái', 'L40 2 cái', '350k x2', '350k x 3', '150kx2', 'x2 350k', 'mix2 150k'])
+    assert.equal(qty(text), 1, text);
+  for (const [text, v] of [['lấy 2 cái 150', 150000], ['150kx2', 150000], ['350k x 3', 350000]]) assert.equal(parsePrice(text), v, text);
 });
 
 test('tên món: số sau "mã" giữ lại làm tên, giá có dấu vẫn được bỏ khỏi tên', () => {

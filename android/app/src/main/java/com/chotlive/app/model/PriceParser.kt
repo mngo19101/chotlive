@@ -22,8 +22,8 @@ object PriceParser {
 
     /** Số điện thoại gõ thiếu 1-2 số: "0912 345 67", "0912 3456" (đủ 8-9 số). Giống SHORT_PHONE_RE của public/js/price.js. */
     private val shortPhone = Regex("""(?<!\d)0\d{3}(?:[\s.-]{0,3}\d{2,4}){1,2}(?!\d)""")
-    /** Ngày tháng năm: "29/11/2026" không phải giá. Giống DATE_RE của public/js/price.js. */
-    private val date = Regex("""(?<!\d)\d{1,2}/\d{1,2}/\d{2,4}(?!\d)""")
+    /** Ngày tháng, có hoặc không có năm: "29/11/2026", "29/11" không phải giá. Giống DATE_RE của public/js/price.js. */
+    private val date = Regex("""(?<!\d)(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])(?:/\d{2,4})?(?!\d)""")
 
     /** Thay số điện thoại và ngày tháng bằng "#" (giữ nguyên độ dài) để phần bắt giá không đọc nhầm thành giá. */
     private fun maskPhones(s: String): String {
@@ -50,6 +50,8 @@ object PriceParser {
     private val oneOrTwoDigits = Regex("""^\d{1,2}$""")
     /** Một chữ cái dính liền trước số ("m39"): chữ đó là một phần của mã, ghi "M39". */
     private val letterBefore = Regex("""(?<![a-z\d])[a-z]$""")
+    /** Một chữ cái (dính liền hoặc cách một dấu cách) đứng ngay trước số: "x2", "s 2". "mã 5" không tính. */
+    private val letterDigitBefore = Regex("""(?<![a-z\d])[a-z]\s?$""")
 
     /** Số ở vị trí [start, end) của s là size hoặc số lượng, không phải giá. Giống isSizeOrQty của public/js/price.js. */
     private fun isSizeOrQty(s: String, start: Int, end: Int, rawNum: String, unit: String): Boolean {
@@ -81,6 +83,8 @@ object PriceParser {
             // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
             if (digitsOnly.length >= 4 && digitsOnly.startsWith("0")) continue
             if (isSizeOrQty(s, m.range.first, m.range.last + 1, rawNum, unit)) continue
+            // Một chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "x 2".
+            if (unit.isEmpty() && rawNum.length == 1 && letterDigitBefore.containsMatchIn(s.substring(0, m.range.first))) continue
 
             val isGrouped = grouped.matches(rawNum)
             // "2.500k" là 2.500 nghìn; riêng "1.500tr" vẫn đọc là 1,5 triệu.

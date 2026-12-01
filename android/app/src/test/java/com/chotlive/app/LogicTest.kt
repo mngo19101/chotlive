@@ -87,14 +87,15 @@ class PriceParserTest {
         "150kx2" to 150000, "150x2" to 150000, "150kx 2" to 150000, "mã150" to 150000, "ma150" to 150000, "m150" to 150000,
         "m39" to 39000, "x40" to 40000, "a12" to 12000, "sl40" to 0, "xl40" to 0, "size38" to 0, "8h30" to 0, "1m2" to 0,
         "1500" to 1500000, "1200" to 1200000, "1.500" to 1500000, "9999" to 9999000, "12000" to 12000,
-        "0912 345 67" to 0, "0912 345 67 150" to 150000, "0912" to 0, "ngày 29/11/2026 lấy 150" to 150000,
+        "0912 345 67" to 0, "0912 345 67 150" to 150000, "0912" to 0, "ngày 29/11/2026 lấy 150" to 150000, "x2" to 0, "s2" to 0, "x 2" to 0, "mã 5" to 5000,
+        "29/11" to 0, "5/12" to 0, "29/11 lấy 150" to 150000, "120/180" to 180000,
     )
 
     @Test
     fun letterCodesTimesQuantityAndFourDigits() {
         for ((text, price) in codeVectors) assertEquals(text, price, PriceParser.parse(text))
         for (text in listOf("m39", "mã150", "m39 m40", "150kx2", "150kx 2", "x40")) assertTrue(text, PriceParser.isOnlyCodes(text))
-        for (text in listOf("0912 345 67", "e 150")) assertFalse(text, PriceParser.isOnlyCodes(text))
+        for (text in listOf("0912 345 67", "e 150", "x2", "s2", "29/11")) assertFalse(text, PriceParser.isOnlyCodes(text))
         // Chữ dính liền là một phần của mã: L40 và M40 là hai món khác nhau.
         assertEquals(listOf("M39", "M40"), PriceParser.orderTokens("m39 m40").map { it.code })
         assertEquals(listOf("150"), PriceParser.orderTokens("mã150").map { it.code })
