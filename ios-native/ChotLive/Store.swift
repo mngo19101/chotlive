@@ -375,6 +375,20 @@ final class Store: ObservableObject {
         saveAsync()
     }
 
+    /// Xoá nhiều đơn một lần (mọi đơn của một khách ở Chờ gửi), lưu một lần.
+    func deleteOrders(_ list: [Order]) {
+        var byCustomer: [String: Set<String>] = [:]
+        for o in list { byCustomer[o.customer.id, default: []].formUnion(o.items.map(\.id)) }
+        guard !byCustomer.isEmpty else { return }
+        for (cid, ids) in byCustomer {
+            guard let idx = customers.firstIndex(where: { $0.id == cid }) else { continue }
+            customers[idx].items.removeAll { ids.contains($0.id) }
+            if customers[idx].items.isEmpty { customers.remove(at: idx) }
+            touchCustomer(cid, deletedItems: ids)
+        }
+        saveAsync()
+    }
+
     /// Thay toàn bộ sản phẩm của đơn bằng danh sách đã sửa.
     func updateOrder(_ o: Order, items edited: [OrderItem]) {
         guard let idx = customers.firstIndex(where: { $0.id == o.customer.id }) else { return }
@@ -529,6 +543,18 @@ final class Store: ObservableObject {
             s.batchId = nil
             s.readyAt = state == .ready ? stamp : nil
             changes[id] = s
+        }
+        setShip(changes)
+    }
+
+    /// Vuốt "Gom sau" ở tab Chờ gửi: chỉ đổi trạng thái, giữ nguyên cọc, COD, dịch vụ, mã nháp… đã duyệt.
+    func holdOrders(_ list: [Order]) {
+        var changes: [String: ShipInfo] = [:]
+        for o in list {
+            guard var s = order(id: o.id)?.ship else { continue }
+            s.state = ShipState.hold.rawValue
+            s.readyAt = nil
+            changes[o.id] = s
         }
         setShip(changes)
     }

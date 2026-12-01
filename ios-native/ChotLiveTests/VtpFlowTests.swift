@@ -61,6 +61,43 @@ final class VtpFlowTests: XCTestCase {
         XCTAssertFalse(Vtp.isSelfShipped(exported))
     }
 
+    // MARK: Vuốt thẻ ở Chờ gửi
+
+    func testHoldFromReadyKeepsApprovedInfoAndDraft() throws {
+        let store = Store(account: "acc1", directory: dir, defaults: defaults)
+        defer { store.save() }
+        let c = LiveComment(id: "c1", uniqueId: "khach1", userId: "", nickname: "Khách 1", text: "Chốt 150", ts: Date(), price: 150_000)
+        _ = store.saveToCustomer(c)
+        let o = try XCTUnwrap(store.allOrders().first)
+        store.approve([o.id], state: .ready, base: ShipInfo(pay: "cod", deposit: 20_000))
+        store.markDraft([try XCTUnwrap(store.order(id: o.id))], code: "NHAP1", hash: "h", account: "tk")
+        XCTAssertEqual(store.readyGroups().count, 1)
+
+        store.holdOrders(store.readyGroups()[0].orders)
+        let held = try XCTUnwrap(store.order(id: o.id))
+        XCTAssertEqual(Vtp.state(held), .hold)
+        XCTAssertNil(held.ship?.readyAt)
+        XCTAssertEqual(held.ship?.deposit, 20_000)
+        XCTAssertEqual(held.ship?.draftCode, "NHAP1", "Giữ mã nháp để còn xoá hoặc đẩy lại")
+        XCTAssertTrue(store.readyGroups().isEmpty)
+    }
+
+    func testDeleteOrdersRemovesWholeReadyGroup() throws {
+        let store = Store(account: "acc1", directory: dir, defaults: defaults)
+        defer { store.save() }
+        _ = store.saveToCustomer(LiveComment(id: "c1", uniqueId: "khach1", userId: "", nickname: "Khách 1", text: "Chốt 150", ts: Date(), price: 150_000))
+        _ = store.saveToCustomer(LiveComment(id: "c2", uniqueId: "khach2", userId: "", nickname: "Khách 2", text: "Chốt 90", ts: Date(), price: 90_000))
+        let ids = store.allOrders().map(\.id)
+        store.approve(ids, state: .ready, base: ShipInfo(pay: "cod"))
+        let groups = store.readyGroups()
+        XCTAssertEqual(groups.count, 2)
+        let gone = try XCTUnwrap(groups.first { $0.customer.uniqueId == "khach1" })
+
+        store.deleteOrders(gone.orders)
+        XCTAssertEqual(store.readyGroups().map(\.customer.uniqueId), ["khach2"])
+        XCTAssertNil(store.customers.first { $0.uniqueId == "khach1" }, "Hết đơn thì bỏ luôn khách")
+    }
+
     // MARK: Tem PDF → ảnh máy in
 
     /// PDF khổ A4 có một khối đen cỡ tem A6 ở giữa trang.

@@ -1358,6 +1358,102 @@ extension ShipReviewSheet {
 
 // MARK: - Bảng Xuất Viettel Post
 
+// MARK: - Vuốt thẻ sang trái
+
+struct SwipeCardAction {
+    let title: String
+    let icon: IconName
+    let color: Color
+    let run: () -> Void
+}
+
+/// Lúc ngón tay vừa vuốt ngang một thẻ: nút bên trong thẻ bỏ qua cú nhấc tay ngay sau đó (không tick/mở nhầm).
+enum SwipeClock {
+    static var last = Date.distantPast
+    static var justSwiped: Bool { Date().timeIntervalSince(last) < 0.35 }
+}
+
+/// Thẻ vuốt sang trái lộ các nút phía sau (như Mail của iOS). `openId` giữ thẻ đang mở để chỉ mở một thẻ.
+/// Danh sách là ScrollView chứ không phải List nên không dùng được `.swipeActions`.
+struct SwipeCard<Content: View>: View {
+    let id: String
+    @Binding var openId: String?
+    var enabled = true
+    let actions: [SwipeCardAction]
+    @ViewBuilder let content: () -> Content
+
+    @State private var drag: CGFloat = 0
+    @State private var horizontal: Bool?
+    private let buttonWidth: CGFloat = 78
+
+    private var full: CGFloat { buttonWidth * CGFloat(actions.count) }
+
+    var body: some View {
+        let open = enabled && openId == id
+        let offset = min(0, max(-full - 40, (open ? -full : 0) + drag))
+        // Nút nằm ở nền của thẻ: nền nhận đúng khung thẻ nên nút cao bằng thẻ, kể cả thẻ đang mở rộng.
+        content()
+            .offset(x: offset)
+            .overlay {
+                // Đang mở: chạm vào thẻ là đóng lại, không tick hay mở chi tiết.
+                if open {
+                    Color.clear.contentShape(Rectangle())
+                        .offset(x: offset)
+                        .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { openId = nil } }
+                }
+            }
+            .background(alignment: .trailing) {
+                if offset < 0 {
+                    HStack(spacing: 0) {
+                        ForEach(actions.indices, id: \.self) { i in
+                            let a = actions[i]
+                            Button {
+                                withAnimation(.easeOut(duration: 0.2)) { openId = nil }
+                                a.run()
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Icon(name: a.icon, size: 21, weight: 2.2, color: .white)
+                                    T(a.title, 12.5, .bold, .white).lineLimit(1).minimumScaleFactor(0.8)
+                                }
+                                .frame(width: buttonWidth)
+                                .frame(maxHeight: .infinity)
+                                .background(a.color)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    // Kéo quá đà: phần dư tô màu nút cuối cho khỏi hở.
+                    .frame(width: max(full, -offset), alignment: .leading)
+                    .frame(maxHeight: .infinity)
+                    .background(actions.last?.color ?? .clear)
+                }
+            }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { v in
+                    guard enabled else { return }
+                    if horizontal == nil {
+                        horizontal = abs(v.translation.width) > abs(v.translation.height) * 1.3
+                    }
+                    guard horizontal == true else { return }
+                    SwipeClock.last = Date()
+                    drag = v.translation.width
+                }
+                .onEnded { v in
+                    defer { horizontal = nil }
+                    guard enabled, horizontal == true else { return }
+                    SwipeClock.last = Date()
+                    let end = (open ? -full : 0) + v.predictedEndTranslation.width
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        if end < -full / 2 { openId = id } else if openId == id { openId = nil }
+                        drag = 0
+                    }
+                }
+        )
+    }
+}
+
 struct VtpExportSheet: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var client: LiveClient
@@ -1388,6 +1484,8 @@ struct VtpExportSheet: View {
     @State private var detailId: String?
     /// Đang xoá nháp trên Viettel Post (một khách hoặc nhiều khách).
     @State private var deletingDrafts = false
+    /// Thẻ khách đang vuốt mở nút "Gom sau" / "Xoá" (chỉ một thẻ một lúc).
+    @State private var swipeOpen: String?
 
     /// Bảng trượt lên từ tab Chờ gửi chỉ để soát một khách (giống bảng Duyệt đơn); đóng là về lại tab.
     let asSheet: Bool
@@ -1685,6 +1783,21 @@ struct VtpExportSheet: View {
                         T(s.note.isEmpty ? "Trống" : s.note, 13.5, .medium, s.note.isEmpty ? Theme.muted : Theme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if inTab {
+                        Button { deleteGroup(g) } label: {
+                            HStack(spacing: 6) {
+                                Icon(name: .trash, size: 17, weight: 2.2, color: Theme.red)
+                                T(g.orders.count > 1 ? "Xoá \(g.orders.count) đơn của khách này" : "Xoá đơn này", 15, .bold, Theme.red)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sending || deletingDrafts)
+                        .opacity(sending || deletingDrafts ? 0.5 : 1)
+                        .padding(.top, 2)
+                    }
                 }
                 .padding(.horizontal, Metrics.gutter)
                 .padding(.bottom, 12)
@@ -1809,9 +1922,15 @@ struct VtpExportSheet: View {
                             .padding(.horizontal, 4)
                     }
                     ForEach(list) { g in
-                        row(g, on: pick.contains(g.id), pick: pick)
-                            .cardStyle(16, fill: g.isBad ? Theme.badRow : Theme.card)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // Tab Chờ gửi: vuốt thẻ sang trái lộ "Gom sau" và "Xoá".
+                        SwipeCard(id: g.id, openId: $swipeOpen, enabled: embedded && !sending, actions: [
+                            SwipeCardAction(title: "Gom sau", icon: .clock, color: Color(hex: 0xE8952B)) { holdGroup(g) },
+                            SwipeCardAction(title: "Xoá", icon: .trash, color: Color(hex: 0xE5383B)) { deleteGroup(g) },
+                        ]) {
+                            row(g, on: pick.contains(g.id), pick: pick)
+                                .cardStyle(16, fill: g.isBad ? Theme.badRow : Theme.card)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                 }
                 .padding(.horizontal, Metrics.gutter)
@@ -1837,7 +1956,7 @@ struct VtpExportSheet: View {
         let start = Calendar.current.startOfDay(for: Clock.now)
         let olderDay = g.orders.first { $0.lastTs < start }.map { dayMonth($0.lastTs) }
         return Button {
-            guard !g.isBad else { return }
+            guard !g.isBad, !SwipeClock.justSwiped else { return }
             var next = pick
             if on { next.remove(g.id) } else { next.insert(g.id) }
             selected = next
@@ -1901,7 +2020,7 @@ struct VtpExportSheet: View {
                         HStack(alignment: .firstTextBaseline) {
                             if api { T(feeText(g), 12.5, .bold, Theme.ink).lineLimit(1).minimumScaleFactor(0.8) }
                             Spacer(minLength: 8)
-                            Button { openDetail(g.id) } label: {
+                            Button { if !SwipeClock.justSwiped { openDetail(g.id) } } label: {
                                 T("Soát chi tiết ›", 12.5, .bold, Theme.accent).fixedSize()
                             }
                             .buttonStyle(.plain)
@@ -1913,7 +2032,7 @@ struct VtpExportSheet: View {
                             HStack(alignment: .firstTextBaseline) {
                                 if api { T(feeText(g), 12.5, .bold, Theme.ink).lineLimit(1).minimumScaleFactor(0.8) }
                                 Spacer(minLength: 8)
-                                Button { openDetail(g.id) } label: {
+                                Button { if !SwipeClock.justSwiped { openDetail(g.id) } } label: {
                                     T("Soát chi tiết ›", 12.5, .bold, Theme.accent).fixedSize()
                                 }
                                 .buttonStyle(.plain)
@@ -2028,6 +2147,8 @@ struct VtpExportSheet: View {
                 helpItem(icon: .download, color: Theme.ink, fill: Theme.orange, title: "Xuất Excel",
                          text: "Tải file Excel để tự nhập lên Viettel Post. Kết nối phần 1 ở Tôi › ViettelPost để bấm Lên vận đơn ngay trong app.")
             }
+            helpItem(icon: .trash, color: Theme.red, fill: nil, title: "Vuốt thẻ sang trái",
+                     text: "Hiện nút Gom sau (để gửi sau) và Xoá đơn. Xoá đơn cũng có ở cuối Soát chi tiết.")
             HStack {
                 Spacer()
                 Button { withAnimation(.easeOut(duration: 0.15)) { showHelp = false } } label: {
@@ -2289,6 +2410,67 @@ struct VtpExportSheet: View {
                     ui.notify("Đã xoá nháp trên Viettel Post.")
                 } else {
                     ui.notify("Chưa xoá được \(failed.count) nháp:\n" + failed.prefix(5).joined(separator: "\n"))
+                }
+            }
+        }
+    }
+
+    private func displayName(_ g: Vtp.Group) -> String {
+        g.summary.receiver.isEmpty ? g.customer.nickname : g.summary.receiver
+    }
+
+    /// Vuốt "Gom sau": đưa mọi đơn của khách sang tab Gom sau, giữ nguyên thông tin đã duyệt.
+    private func holdGroup(_ g: Vtp.Group) {
+        store.holdOrders(g.orders)
+        selected.remove(g.id)
+        let codes = VtpDraftBody.codes(g)
+        ui.notify("Đã chuyển \(displayName(g)) sang Gom sau."
+                  + (codes.isEmpty ? "" : " Nháp \(codes.joined(separator: ", ")) vẫn còn trên Viettel Post."))
+    }
+
+    /// Xoá mọi đơn của khách đang ở Chờ gửi (vuốt "Xoá" hoặc nút cuối Soát chi tiết).
+    /// Có nháp VTP thì xoá nháp trên Viettel Post trước; xoá nháp lỗi thì giữ nguyên đơn.
+    private func deleteGroup(_ g: Vtp.Group) {
+        guard !deletingDrafts, !sending else { return }
+        let name = displayName(g)
+        // Vận đơn còn hiệu lực mà xoá đơn thì bưu tá vẫn tới lấy hàng, app lại không còn gì để theo dõi.
+        if let o = g.orders.first(where: { VtpTrack.code($0) != nil && $0.status != .delivered }),
+           let code = VtpTrack.code(o) {
+            ui.notify("Đơn đang có vận đơn \(VtpTrack.pretty(code)). Huỷ vận đơn ở chi tiết đơn trước rồi mới xoá đơn.")
+            return
+        }
+        let codes = VtpDraftBody.codes(g)
+        if !codes.isEmpty && !vtpDrafts.anyLoggedIn {
+            ui.notify("\(name) có nháp VTP \(codes.joined(separator: ", ")). Đăng nhập Viettel Post (phần 2 · Đẩy nháp) để xoá nháp cùng đơn, hoặc bấm “Bỏ nhãn nháp” trong Soát chi tiết rồi xoá đơn.")
+            return
+        }
+        let items = g.orders.reduce(0) { $0 + $1.productCount }
+        let total = g.orders.reduce(0) { $0 + $1.total }
+        var message = "\(g.orders.count) đơn · \(items) món · \(money(total)).\nĐơn mất khỏi Chờ gửi và Tất cả. Không thể khôi phục sau khi xoá."
+        if !codes.isEmpty {
+            message += "\n\nKhách này có nháp VTP \(codes.joined(separator: ", ")). Xoá đơn sẽ xoá luôn nháp trên Viettel Post."
+        }
+        let ids = g.orders.map(\.id)
+        let store = self.store, ui = self.ui, vtpDrafts = self.vtpDrafts
+        let finish = {
+            store.deleteOrders(ids.compactMap { store.order(id: $0) })
+            ui.notify("Đã xoá đơn của \(name).")
+        }
+        ui.confirm = ConfirmItem(title: "Xoá đơn của \(name)?", message: message, action: "Xoá đơn") {
+            swipeOpen = nil
+            selected.remove(g.id)
+            // Bảng Soát chi tiết của khách này hết việc: đóng luôn, kết quả báo bằng thông báo.
+            if asSheet { ui.dismissSheet() }
+            guard !codes.isEmpty else { finish(); return }
+            deletingDrafts = true
+            Task { @MainActor in
+                let left = await vtpDrafts.deleteDrafts(of: g)
+                deletingDrafts = false
+                if left.isEmpty {
+                    finish()
+                } else {
+                    ui.notify("Chưa xoá được nháp trên Viettel Post nên chưa xoá đơn của \(name):\n"
+                              + left.prefix(5).map { "\($0.code): \($0.reason)" }.joined(separator: "\n"))
                 }
             }
         }
