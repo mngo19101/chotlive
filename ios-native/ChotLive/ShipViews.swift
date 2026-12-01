@@ -402,7 +402,12 @@ struct ShipReviewSheet: View {
             codText = moneyDigits(manual)
         }
         // Vừa sửa địa chỉ / số điện thoại xong quay lại: điền lại đúng những gì đã nhập trước khi bấm Sửa.
-        if let saved = ReviewResume.forms.removeValue(forKey: orderId) { restore(saved) }
+        if let saved = ReviewResume.forms.removeValue(forKey: orderId) {
+            restore(saved)
+            // Vừa thêm/sửa món: COD và giá trị hàng chưa sửa tay thì cộng lại theo món mới.
+            if !valueEdited { resetValue() }
+            if !codEdited { resetCod() }
+        }
     }
 
     /// Sang trang Sửa địa chỉ: nhớ các ô đang nhập, sửa xong (Lưu hoặc quay lại) thì mở lại bảng này cho đơn này.
@@ -514,25 +519,91 @@ struct ShipReviewSheet: View {
         let title = st == .hold ? "Đơn gom \(dayMonth(o.lastTs))" : Clock.isToday(o.lastTs) ? "Đơn hôm nay" : "Đơn \(dayMonth(o.lastTs))"
         let sub = st == .hold ? "Khách hẹn gom · \(o.productCount) sản phẩm"
             : "\(timeText(o.lastTs)) · \(o.productCount) sản phẩm\(st == .ready ? " · đã duyệt" : "")"
-        return Button {
-            if on { checked.remove(o.id) } else { checked.insert(o.id) }
-            resetValue()
-            resetCod()
-        } label: {
-            HStack(spacing: 12) {
-                TickCircle(on: on)
-                VStack(alignment: .leading, spacing: 2) {
-                    T(title, 15, .bold).lineLimit(1)
-                    T(sub, 12, .medium, st == .hold ? Theme.gomInk : Theme.muted).lineLimit(1)
+        return HStack(spacing: 0) {
+            Button {
+                if on { checked.remove(o.id) } else { checked.insert(o.id) }
+                resetValue()
+                resetCod()
+            } label: {
+                HStack(spacing: 12) {
+                    TickCircle(on: on)
+                    VStack(alignment: .leading, spacing: 2) {
+                        T(title, 15, .bold).lineLimit(1)
+                        T(sub, 12, .medium, st == .hold ? Theme.gomInk : Theme.muted).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    T(money(o.total), 15, .heavy, on ? Theme.ink : Theme.muted).lineLimit(1).fixedSize()
                 }
-                Spacer(minLength: 6)
-                T(money(o.total), 15, .heavy, on ? Theme.ink : Theme.muted).lineLimit(1).fixedSize()
+                .padding(.leading, 14)
+                .frame(height: 60)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .frame(height: 60)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            // Sửa đúng đơn này: thêm/bớt/sửa giá món, hoặc xoá hẳn đơn.
+            Menu {
+                Button { editItems(o) } label: { Label("Thêm / sửa sản phẩm", systemImage: "square.and.pencil") }
+                Button(role: .destructive) { deleteOrder(o) } label: { Label("Xoá đơn này", systemImage: "trash") }
+            } label: {
+                T("Sửa", 13, .bold, Theme.accent)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Theme.field))
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                    .padding(.leading, 10)
+                    .padding(.trailing, 12)
+                    .frame(height: 60)
+                    .contentShape(Rectangle())
+            }
         }
-        .buttonStyle(.plain)
+    }
+
+    /// Sang trang Chỉnh sửa đơn (thêm, bớt, sửa giá món). Lưu hoặc quay lại thì mở lại bảng này, giữ các ô đang nhập.
+    private func editItems(_ o: Order) {
+        ReviewResume.forms[orderId] = snapshot
+        let id = orderId, ids = draftIds, app = ui, data = store, customerId = o.customer.id
+        ui.resumeAfterPop {
+            // Bỏ hết món thì đơn bị xoá: mở lại theo đơn khác còn chờ duyệt của khách, không còn đơn nào thì thôi.
+            var target = id
+            if data.order(id: id) == nil {
+                let rest = Vtp.pendingOrders(of: customerId, in: data.allOrders())
+                guard let next = rest.last else {
+                    ReviewResume.forms[id] = nil
+                    return
+                }
+                target = next.id
+                ReviewResume.forms[target] = ReviewResume.forms.removeValue(forKey: id)
+            }
+            let keep = ids.map { $0.filter { data.order(id: $0) != nil } }
+            app.present(dim: 0.42) { ShipReviewSheet(orderId: target, draftIds: keep) }
+        }
+        ui.onSheetClosed = nil
+        ui.dismissSheet()
+        ui.push(.orderEdit(o.id))
+    }
+
+    /// Xoá hẳn một đơn trong bảng. Còn đơn khác của khách thì bảng ở lại, hết đơn thì đóng.
+    private func deleteOrder(_ o: Order) {
+        let rest = pending.filter { $0.id != o.id }.map(\.id)
+        let draftCodes = (o.ship?.draftCode).map { [$0] } ?? []
+        confirmDelete(o, store: store, ui: ui) { [self] in
+            checked.remove(o.id)
+            if !draftCodes.isEmpty {
+                ui.notify("Đã xoá đơn. Nháp \(draftCodes.joined(separator: ", ")) trên Viettel Post vẫn còn: đẩy lại nháp hoặc xoá nháp ở Soát chi tiết.")
+            }
+            guard let next = rest.last else {
+                ui.dismissSheet()
+                return
+            }
+            if o.id == orderId {
+                // Đơn đang mở bị xoá: mở lại bảng theo đơn còn lại, giữ các ô đang nhập.
+                ReviewResume.forms[next] = snapshot
+                let ids = draftIds.map { $0.subtracting([o.id]) }
+                ui.present(dim: 0.42) { ShipReviewSheet(orderId: next, draftIds: ids) }
+            } else {
+                resetValue()
+                resetCod()
+            }
+        }
     }
 
     private func sentBox(_ o: Order) -> some View {
