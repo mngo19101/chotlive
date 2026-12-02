@@ -26,6 +26,13 @@ func dayMonth(_ d: Date) -> String {
 /// "419.000": số tiền trong ô nhập, không kèm đơn vị.
 func moneyDigits(_ n: Int) -> String { String(money(n).dropLast(2)) }
 
+/// Ô nhập tiền đang gõ: chỉ giữ chữ số và chèn dấu "." mỗi 3 số ("300000" → "300.000"); trống thì vẫn trống.
+func moneyInput(_ s: String) -> String {
+    let digits = String(s.filter(\.isNumber).prefix(12))
+    guard let n = Int(digits) else { return "" }
+    return moneyDigits(n)
+}
+
 /// Chữ trên nút giữa của thẻ đơn và trang chi tiết.
 func shipButtonLabel(_ o: Order) -> String {
     switch Vtp.state(o) {
@@ -690,18 +697,40 @@ struct ShipReviewSheet: View {
                         Button { resetValue() } label: { T("Tổng các đơn", 12, .bold, Theme.accent) }.buttonStyle(.plain)
                     }
                 }
-                TextField("", text: $valueText)
-                    .font(.bv(16, .semibold))
-                    .foregroundColor(Theme.ink)
-                    .keyboardType(.numberPad)
-                    .focused($valueFocused)
-                    .onChange(of: valueText) { _ in
-                        // Chỉ khi người bán gõ, không tính lúc mở bảng hay tick đơn.
-                        if valueFocused { valueEdited = true }
+                HStack(spacing: 8) {
+                    TextField("", text: $valueText)
+                        .font(.bv(16, .semibold))
+                        .foregroundColor(Theme.ink)
+                        .keyboardType(.numberPad)
+                        .focused($valueFocused)
+                        .onChange(of: valueText) { v in
+                            // Gõ tới đâu chèn dấu "." tới đó cho dễ đọc.
+                            let shown = moneyInput(v)
+                            if shown != v { valueText = shown; return }
+                            // Chỉ khi người bán gõ, không tính lúc mở bảng hay tick đơn.
+                            if valueFocused { valueEdited = true }
+                        }
+                    // Xoá nhanh để gõ lại giá trị mới.
+                    if !valueText.isEmpty {
+                        Button {
+                            valueText = ""
+                            valueEdited = true
+                            valueFocused = true
+                        } label: {
+                            Icon(name: .close, size: 12, weight: 2.6, color: Theme.muted)
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(Theme.field))
+                                .frame(width: 36, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Xoá giá trị đơn hàng")
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .cardStyle(12)
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, valueText.isEmpty ? 14 : 4)
+                .frame(height: 44)
+                .cardStyle(12)
             }
             if needsSize {
                 VStack(alignment: .leading, spacing: 6) {
@@ -729,7 +758,11 @@ struct ShipReviewSheet: View {
                     .foregroundColor(Theme.ink)
                     .keyboardType(.numberPad)
                     .focused($codFocused)
-                    .onChange(of: codText) { _ in if codFocused { codEdited = true } }
+                    .onChange(of: codText) { v in
+                        let shown = moneyInput(v)
+                        if shown != v { codText = shown; return }
+                        if codFocused { codEdited = true }
+                    }
                     .padding(.horizontal, 14)
                     .frame(height: 50)
                     .cardStyle(12, fill: Theme.peachSoft, border: Theme.peachLine)

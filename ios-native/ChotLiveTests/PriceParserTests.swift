@@ -70,4 +70,16 @@ final class PriceParserTests: XCTestCase {
         XCTAssertTrue(PriceParser.isOnlyCodes("mã 150"))
         XCTAssertEqual(PriceParser.orderTokens("chốt mã 150 sđt 0912 345 678").map(\.price), [150000])
     }
+
+    /// Ô nhập tiền: gõ tới đâu chèn dấu "." mỗi 3 số tới đó.
+    func testMoneyInputGroupsThousandsWhileTyping() {
+        XCTAssertEqual(moneyInput("300"), "300")
+        XCTAssertEqual(moneyInput("3000"), "3.000")
+        XCTAssertEqual(moneyInput("300.0000"), "3.000.000")
+        XCTAssertEqual(moneyInput("1234567"), "1.234.567")
+        XCTAssertEqual(moneyInput("007"), "7")
+        XCTAssertEqual(moneyInput("0"), "0")
+        XCTAssertEqual(moneyInput(""), "")
+        XCTAssertEqual(moneyInput("55.000"), "55.000", "đã đúng dạng thì giữ nguyên")
+    }
 }
