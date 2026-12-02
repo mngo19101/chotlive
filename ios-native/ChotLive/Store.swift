@@ -11,6 +11,8 @@ final class Store: ObservableObject {
         }
     }
     @Published var sessions: [LiveSession] = []
+    /// Thùng rác: đơn và món đã xoá trên máy này, mới nhất trước.
+    @Published private(set) var trash: [TrashEntry] = []
     @Published var accounts: [TikTokAccount] = []
     @Published var activeAccountId: String?
     @Published var keywords: [String] = Store.defaultKeywords {
@@ -90,6 +92,7 @@ final class Store: ObservableObject {
         comments = []
         customers = []
         sessions = []
+        trash = []
         accounts = []
         activeAccountId = nil
         keywords = Self.defaultKeywords
@@ -314,6 +317,7 @@ final class Store: ObservableObject {
 
     func deleteItem(customerId: String, itemId: String) {
         guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
+        putInTrash(customers[idx], itemIds: [itemId], kind: .item)
         customers[idx].items.removeAll { $0.id == itemId }
         clearManualCod(customerIndex: idx)
         if customers[idx].items.isEmpty { customers.remove(at: idx) }
@@ -354,6 +358,7 @@ final class Store: ObservableObject {
     func restore(_ r: RemovedItem) {
         // Còn nằm trong danh sách xoá chưa gửi thì server sẽ bỏ món này đi, nên rút ra trước.
         syncState.deletedItems.remove(r.item.id)
+        dropFromTrash(itemIds: [r.item.id])
         if let idx = customers.firstIndex(where: { $0.id == r.customer.id }) {
             guard !customers[idx].items.contains(where: { $0.id == r.item.id }) else { return }
             customers[idx].items.insert(r.item, at: min(r.index, customers[idx].items.count))
@@ -369,6 +374,7 @@ final class Store: ObservableObject {
     func deleteOrder(_ o: Order) {
         guard let idx = customers.firstIndex(where: { $0.id == o.customer.id }) else { return }
         let ids = Set(o.items.map(\.id))
+        putInTrash(customers[idx], itemIds: ids, kind: .order)
         customers[idx].items.removeAll { ids.contains($0.id) }
         if customers[idx].items.isEmpty { customers.remove(at: idx) }
         touchCustomer(o.customer.id, deletedItems: ids)
@@ -376,12 +382,14 @@ final class Store: ObservableObject {
     }
 
     /// Xoá nhiều đơn một lần (mọi đơn của một khách ở Chờ gửi), lưu một lần.
-    func deleteOrders(_ list: [Order]) {
+    /// `draftsGone`: nháp Viettel Post của các đơn này đã xoá trên Viettel Post, khôi phục từ Thùng rác thì không còn nhãn nháp.
+    func deleteOrders(_ list: [Order], draftsGone: Bool = false) {
         var byCustomer: [String: Set<String>] = [:]
         for o in list { byCustomer[o.customer.id, default: []].formUnion(o.items.map(\.id)) }
         guard !byCustomer.isEmpty else { return }
         for (cid, ids) in byCustomer {
             guard let idx = customers.firstIndex(where: { $0.id == cid }) else { continue }
+            putInTrash(customers[idx], itemIds: ids, kind: .order, dropDraft: draftsGone)
             customers[idx].items.removeAll { ids.contains($0.id) }
             if customers[idx].items.isEmpty { customers.remove(at: idx) }
             touchCustomer(cid, deletedItems: ids)
@@ -393,6 +401,8 @@ final class Store: ObservableObject {
     func updateOrder(_ o: Order, items edited: [OrderItem]) {
         guard let idx = customers.firstIndex(where: { $0.id == o.customer.id }) else { return }
         let ids = Set(o.items.map(\.id))
+        let dropped = ids.subtracting(edited.map(\.id))
+        if !dropped.isEmpty { putInTrash(customers[idx], itemIds: dropped, kind: edited.isEmpty ? .order : .item) }
         customers[idx].items.removeAll { ids.contains($0.id) }
         customers[idx].items.append(contentsOf: edited)
         if edited.reduce(0, { $0 + $1.lineTotal }) != o.total { clearManualCod(customerIndex: idx) }
@@ -864,6 +874,93 @@ final class Store: ObservableObject {
         saveAsync()
     }
 
+    // MARK: - Thùng rác
+
+    /// Đơn, món đã xoá được giữ chừng này ngày rồi tự bỏ.
+    static let trashDays = 30
+    /// Giữ tối đa chừng này lần xoá, để file dữ liệu không phình ra.
+    static let trashLimit = 500
+
+    /// Cất bản sao các món sắp xoá (cùng thông tin khách lúc đó) vào Thùng rác.
+    private func putInTrash(_ customer: Customer, itemIds: Set<String>, kind: TrashEntry.Kind, dropDraft: Bool = false) {
+        var c = customer
+        c.items = customer.items.filter { itemIds.contains($0.id) }
+        guard !c.items.isEmpty else { return }
+        if dropDraft {
+            for i in c.items.indices where c.items[i].ship != nil {
+                c.items[i].ship?.draftCode = nil
+                c.items[i].ship?.draftAt = nil
+                c.items[i].ship?.draftHash = nil
+                c.items[i].ship?.draftAccount = nil
+                c.items[i].ship?.draftError = nil
+                c.items[i].ship?.draftErrorAt = nil
+            }
+        }
+        // Món đã có trong Thùng rác (xoá lại sau khi khôi phục) thì chỉ giữ bản mới nhất.
+        dropFromTrash(itemIds: itemIds)
+        trash.insert(TrashEntry(id: UUID().uuidString, deletedAt: Clock.now, kind: kind, customer: c), at: 0)
+        pruneTrash()
+    }
+
+    /// Bỏ các món này khỏi Thùng rác (đã hoàn tác hoặc khôi phục cách khác).
+    private func dropFromTrash(itemIds: Set<String>) {
+        guard !itemIds.isEmpty, trash.contains(where: { $0.items.contains { itemIds.contains($0.id) } }) else { return }
+        for i in trash.indices { trash[i].customer.items.removeAll { itemIds.contains($0.id) } }
+        trash.removeAll { $0.items.isEmpty }
+    }
+
+    private func pruneTrash() {
+        let cutoff = Clock.now.addingTimeInterval(-Double(Self.trashDays) * 86_400)
+        trash.removeAll { $0.deletedAt < cutoff }
+        if trash.count > Self.trashLimit { trash.removeLast(trash.count - Self.trashLimit) }
+    }
+
+    /// Số ngày còn lại trước khi mục tự bị bỏ khỏi Thùng rác (ít nhất 1).
+    func trashDaysLeft(_ e: TrashEntry) -> Int {
+        let left = e.deletedAt.addingTimeInterval(Double(Self.trashDays) * 86_400).timeIntervalSince(Clock.now)
+        return max(1, Int((left / 86_400).rounded(.up)))
+    }
+
+    /// Trả các món của mục về đúng khách và đúng đơn cũ, rồi bỏ mục khỏi Thùng rác.
+    /// Trả về số món đã trả lại (món đã có lại trong đơn thì bỏ qua).
+    @discardableResult
+    func restoreFromTrash(_ entryId: String) -> Int {
+        guard let ti = trash.firstIndex(where: { $0.id == entryId }) else { return 0 }
+        let entry = trash.remove(at: ti)
+        let ids = Set(entry.items.map(\.id))
+        // Còn nằm trong danh sách xoá chưa gửi thì server sẽ bỏ các món này đi, nên rút ra trước.
+        syncState.deletedItems.subtract(ids)
+        var restored = 0
+        if let idx = customers.firstIndex(where: { $0.id == entry.customer.id }) {
+            let have = Set(customers[idx].items.map(\.id))
+            let back = entry.items.filter { !have.contains($0.id) }
+            let groups = Set(back.compactMap(\.groupId))
+            // Món về lại đơn đang có món khác: tiền thu hộ nhập tay là của gói hàng cũ, tính lại như khi đổi món.
+            let joinsOpenOrder = customers[idx].items.contains { item in item.groupId.map { groups.contains($0) } ?? false }
+            customers[idx].items.append(contentsOf: back)
+            restored = back.count
+            if joinsOpenOrder && restored > 0 { clearManualCod(customerIndex: idx) }
+        } else {
+            customers.append(entry.customer)
+            restored = entry.items.count
+        }
+        touchCustomer(entry.customer.id)
+        saveAsync()
+        return restored
+    }
+
+    /// Xoá hẳn một mục khỏi Thùng rác.
+    func deleteFromTrash(_ entryId: String) {
+        trash.removeAll { $0.id == entryId }
+        saveAsync()
+    }
+
+    func emptyTrash() {
+        guard !trash.isEmpty else { return }
+        trash = []
+        saveAsync()
+    }
+
     // MARK: - Theo dõi thay đổi để gửi lên server
 
     private func touchCustomer(_ id: String, deletedItems: Set<String> = []) {
@@ -967,6 +1064,8 @@ final class Store: ObservableObject {
         rebuildKeywordCache()
         syncState = snap.sync ?? SyncState()
         knownCommentIds = Set(snap.comments.map(\.id))
+        trash = snap.trash ?? []
+        pruneTrash()
     }
 
     private func quarantine(_ url: URL) {
@@ -1039,7 +1138,7 @@ final class Store: ObservableObject {
         saveWork = nil
         guard persistEnabled, !saveBlocked, let url = fileURL else { return nil }
         let snap = Snapshot(comments: comments, customers: customers, sessions: sessions, accounts: accounts,
-                            activeAccountId: activeAccountId, keywords: keywords, sync: syncState)
+                            activeAccountId: activeAccountId, keywords: keywords, sync: syncState, trash: trash)
         return (snap, url)
     }
 

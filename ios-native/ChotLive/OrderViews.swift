@@ -302,7 +302,7 @@ func confirmDelete(_ o: Order, store: Store, ui: AppUI, then: @escaping () -> Vo
     }
     // Ghi rõ là xoá cả đơn: người bán từng bấm nút này để bỏ một món báo đỏ và mất hết đơn.
     ui.confirm = ConfirmItem(title: "Xoá cả đơn của \(o.customer.displayName)?",
-                             message: "Xoá hết \(o.productCount) món · \(money(o.total)). Không thể khôi phục sau khi xoá."
+                             message: "Xoá hết \(o.productCount) món · \(money(o.total)). Lỡ tay thì khôi phục ở Tôi › Thùng rác (giữ \(Store.trashDays) ngày)."
                                 + (o.items.count > 1 ? "\n\nChỉ muốn bỏ một món thì dùng nút “Xoá món” trên dòng món đó." : ""),
                              action: "Xoá cả đơn") {
         store.deleteOrder(o)
@@ -344,7 +344,7 @@ struct OrderActionSheet: View {
                     ui.push(.orderComments(o.id))
                 }
                 HairLine()
-                row(.trash, Theme.red, Theme.redSoft, "Xoá đơn", Theme.red, "Không thể khôi phục sau khi xoá") {
+                row(.trash, Theme.red, Theme.redSoft, "Xoá đơn", Theme.red, "Vào Thùng rác, khôi phục được trong \(Store.trashDays) ngày") {
                     ui.dismissSheet()
                     confirmDelete(o, store: store, ui: ui)
                 }
@@ -579,8 +579,9 @@ struct OrderDetailView: View {
         }
         let last = o.items.count <= 1
         ui.confirm = ConfirmItem(title: "Bỏ món “\(r.item.productLabel)” khỏi đơn?",
-                                 message: last ? "Đây là món duy nhất của đơn nên đơn cũng bị xoá."
-                                    : "Chỉ bỏ món này. \(o.items.count - 1) món còn lại của đơn giữ nguyên.",
+                                 message: (last ? "Đây là món duy nhất của đơn nên đơn cũng bị xoá."
+                                    : "Chỉ bỏ món này. \(o.items.count - 1) món còn lại của đơn giữ nguyên.")
+                                    + " Lỡ tay thì khôi phục ở Tôi › Thùng rác.",
                                  action: "Bỏ món") {
             store.deleteItem(customerId: o.customer.id, itemId: r.item.id)
             if last { ui.pop() }

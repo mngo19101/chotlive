@@ -193,6 +193,7 @@ enum Route: Hashable {
     case vtp
     /// Kết nối ViettelPost, cuộn sẵn tới phần 2 "Đẩy nháp".
     case vtpDraft
+    case trash
 }
 
 struct SheetItem: Identifiable {

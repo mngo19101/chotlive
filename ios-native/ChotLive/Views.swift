@@ -113,6 +113,7 @@ struct MainShell: View {
         case .appearance: AppearanceView()
         case .vtp: VtpConnectView()
         case .vtpDraft: VtpConnectView(focusDraft: true)
+        case .trash: TrashView()
         }
     }
 }

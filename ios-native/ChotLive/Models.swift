@@ -551,12 +551,15 @@ struct Snapshot: Codable {
     var keywords: [String]?
     /// nil: file của bản chưa đồng bộ, toàn bộ dữ liệu trên máy sẽ được gửi lên ở lần nối đầu tiên.
     var sync: SyncState?
+    /// Thùng rác của máy này (đơn, món đã xoá). nil ở file của bản cũ.
+    var trash: [TrashEntry]?
 
     init(comments: [LiveComment], customers: [Customer], sessions: [LiveSession], accounts: [TikTokAccount],
-         activeAccountId: String?, keywords: [String]?, sync: SyncState? = nil) {
+         activeAccountId: String?, keywords: [String]?, sync: SyncState? = nil, trash: [TrashEntry]? = nil) {
         self.comments = comments; self.customers = customers; self.sessions = sessions
         self.accounts = accounts; self.activeAccountId = activeAccountId; self.keywords = keywords
         self.sync = sync
+        self.trash = trash
     }
 
     // Tương thích file lưu của phiên bản cũ (chỉ có comments + customers)
@@ -569,5 +572,29 @@ struct Snapshot: Codable {
         activeAccountId = try c.decodeIfPresent(String.self, forKey: .activeAccountId)
         keywords = try c.decodeIfPresent([String].self, forKey: .keywords)
         sync = try c.decodeIfPresent(SyncState.self, forKey: .sync)
+        // Thùng rác đọc lỗi thì bỏ thùng rác, không làm hỏng cả file dữ liệu.
+        trash = (try? c.decodeIfPresent([TrashEntry].self, forKey: .trash)) ?? nil
     }
+}
+
+/// Một lần xoá trong Thùng rác: khách lúc xoá cùng các món bị xoá (`customer.items` chỉ chứa các món đó).
+/// Chỉ lưu trên máy này, giữ `Store.trashDays` ngày.
+struct TrashEntry: Identifiable, Codable, Equatable {
+    enum Kind: String, Codable {
+        /// Xoá cả đơn (một hoặc nhiều đơn của khách).
+        case order
+        /// Bỏ một món, hoặc bớt món khi sửa đơn.
+        case item
+    }
+
+    var id: String
+    var deletedAt: Date
+    var kind: Kind
+    var customer: Customer
+
+    var items: [OrderItem] { customer.items }
+    var total: Int { customer.total }
+    var productCount: Int { items.reduce(0) { $0 + max($1.qty, 1) } }
+    /// Số đơn trong lần xoá (các món cùng groupId là một đơn).
+    var orderCount: Int { Set(items.map { $0.groupId ?? "" }).count }
 }

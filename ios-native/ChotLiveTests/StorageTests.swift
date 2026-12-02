@@ -76,6 +76,75 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(store.allOrders().first { $0.id == order.id }?.total, 150_000)
     }
 
+    // MARK: - Thùng rác
+
+    func testDeletedOrderGoesToTrashAndRestores() {
+        let store = makeStore(accountA)
+        var c1 = comment("c1")
+        c1.sessionId = "s1"
+        _ = store.saveToCustomer(c1)
+        var c2 = comment("c2", "Mã 90 chốt")
+        c2.sessionId = "s1"
+        c2.price = 90_000
+        _ = store.saveToCustomer(c2)
+        let order = store.allOrders()[0]
+        XCTAssertEqual(order.items.count, 2)
+
+        store.deleteOrder(order)
+        XCTAssertTrue(store.allOrders().isEmpty)
+        XCTAssertEqual(store.trash.count, 1)
+        XCTAssertEqual(store.trash[0].kind, .order)
+        XCTAssertEqual(store.trash[0].total, 240_000)
+        XCTAssertTrue(store.syncState.deletedItems.isSuperset(of: ["c1", "c2"]))
+
+        // Thùng rác còn nguyên sau khi mở lại app.
+        store.save()
+        let reopened = makeStore(accountA)
+        XCTAssertEqual(reopened.trash.map(\.id), store.trash.map(\.id))
+
+        XCTAssertEqual(reopened.restoreFromTrash(reopened.trash[0].id), 2)
+        XCTAssertTrue(reopened.trash.isEmpty)
+        XCTAssertEqual(reopened.allOrders().map(\.id), [order.id])
+        XCTAssertEqual(reopened.allOrders()[0].total, 240_000)
+        // Không còn trong danh sách xoá gửi server, khách được gửi lại.
+        XCTAssertFalse(reopened.syncState.deletedItems.contains("c1"))
+        XCTAssertTrue(reopened.syncState.dirtyCustomers.contains(order.customer.id))
+    }
+
+    func testRemovedItemReturnsToItsOrderAndUndoClearsTrash() {
+        let store = makeStore(accountA)
+        var c1 = comment("c1")
+        c1.sessionId = "s1"
+        _ = store.saveToCustomer(c1)
+        var c2 = comment("c2", "Mã 90 chốt")
+        c2.sessionId = "s1"
+        _ = store.saveToCustomer(c2)
+        let cid = store.allOrders()[0].customer.id
+
+        store.deleteItem(customerId: cid, itemId: "c2")
+        XCTAssertEqual(store.trash.first?.kind, .item)
+        XCTAssertEqual(store.trash.first?.items.map(\.id), ["c2"])
+        store.restoreFromTrash(store.trash[0].id)
+        XCTAssertEqual(store.allOrders().count, 1)
+        XCTAssertEqual(Set(store.allOrders()[0].items.map(\.id)), ["c1", "c2"])
+
+        // Hoàn tác ngay trên màn live thì món không còn nằm trong Thùng rác.
+        let removed = store.removePrintedItem(customerId: cid, itemId: "c1")
+        XCTAssertEqual(store.trash.count, 1)
+        store.restore(removed!)
+        XCTAssertTrue(store.trash.isEmpty)
+    }
+
+    func testTrashDropsEntriesOlderThanItsLimit() {
+        let store = makeStore(accountA)
+        _ = store.saveToCustomer(comment("c1"))
+        store.deleteOrder(store.allOrders()[0])
+        store.save()
+        Clock.fixed = Date().addingTimeInterval(Double(Store.trashDays + 1) * 86_400)
+        defer { Clock.fixed = nil }
+        XCTAssertTrue(makeStore(accountA).trash.isEmpty)
+    }
+
     // MARK: - Tách dữ liệu theo tài khoản
 
     func testAccountsDoNotSeeEachOthersData() {

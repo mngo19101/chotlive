@@ -2658,15 +2658,15 @@ struct VtpExportSheet: View {
         }
         let items = g.orders.reduce(0) { $0 + $1.productCount }
         let total = g.orders.reduce(0) { $0 + $1.total }
-        var message = "\(g.orders.count) đơn · \(items) món · \(money(total)).\nĐơn mất khỏi Chờ gửi và Tất cả. Không thể khôi phục sau khi xoá."
+        var message = "\(g.orders.count) đơn · \(items) món · \(money(total)).\nĐơn mất khỏi Chờ gửi và Tất cả. Lỡ tay thì khôi phục ở Tôi › Thùng rác (giữ \(Store.trashDays) ngày)."
         if !codes.isEmpty {
             message += "\n\nKhách này có nháp VTP \(codes.joined(separator: ", ")). Xoá đơn sẽ xoá luôn nháp trên Viettel Post."
         }
         let ids = g.orders.map(\.id)
         let store = self.store, ui = self.ui, vtpDrafts = self.vtpDrafts
         let finish = {
-            store.deleteOrders(ids.compactMap { store.order(id: $0) })
-            ui.notify("Đã xoá đơn của \(name).")
+            store.deleteOrders(ids.compactMap { store.order(id: $0) }, draftsGone: !codes.isEmpty)
+            ui.notify("Đã xoá đơn của \(name). Khôi phục ở Tôi › Thùng rác.")
         }
         ui.confirm = ConfirmItem(title: "Xoá đơn của \(name)?", message: message, action: "Xoá đơn") {
             swipeOpen = nil

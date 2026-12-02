@@ -163,6 +163,9 @@ struct SettingsView: View {
             HairLine()
             settingRow(.bell, "Thông báo", route: .notifications)
             HairLine()
+            settingRow(.trash, "Thùng rác", trailing: store.trash.isEmpty ? nil : "\(store.trash.count) mục",
+                       trailingColor: Theme.muted, route: .trash)
+            HairLine()
             settingRow(.help, "Hỗ trợ", trailing: client.supportUnread > 0 ? "\(client.supportUnread) tin mới" : nil,
                        trailingColor: Theme.red, route: .help)
         }
