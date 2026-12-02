@@ -129,8 +129,37 @@ struct VtpQuote: Equatable, Codable {
     }
 }
 
+/// Kết quả dán địa chỉ (POST /api/vtp/parse-address). Phường/tỉnh là đúng mã Viettel Post trả về, đổi ra tên danh mục app.
+struct VtpParsedAddress: Equatable {
+    enum Status: String { case ok, guess, notFound = "none" }
+    /// ok: Viettel Post hiểu và chữ dán ghi rõ phường đó → điền. guess: họ ra một phường chữ dán không ghi rõ → không tự điền.
+    var status: Status
+    var phone: String
+    /// Số nhà, tên đường (đã bỏ phần phường/quận/tỉnh ở cuối).
+    var street: String
+    /// Khu vực lưu vào app: "Phường X, TP.Y" (mới) hoặc "P.X, Q.Y, TP.Z" (cũ, đúng mã Viettel Post trả).
+    var region: String
+    /// guess: khu vực Viettel Post đoán, chỉ điền khi shop bấm "Dùng kết quả này".
+    var guessRegion: String
+    /// Chỗ Viettel Post hiểu, để hiện cho shop xem.
+    var place: String
+    /// Địa chỉ cũ: phường mới Viettel Post gộp vào.
+    var newPlace: String
+    var message: String
+    /// Shop đã tự xác nhận kết quả đoán.
+    var accepted = false
+
+    init(_ d: [String: Any]) {
+        let s = { (k: String) in (d[k] as? String) ?? "" }
+        status = Status(rawValue: s("status")) ?? .notFound
+        phone = s("phone"); street = s("street"); region = s("region"); guessRegion = s("guessRegion")
+        place = s("place"); newPlace = s("newPlace"); message = s("message")
+    }
+}
+
 /// Cước dự tính đã hỏi, nhớ chung cả app và lưu xuống máy: mở lại Chờ gửi (hay mở lại app) hiện giá ngay,
 /// chỉ hỏi Viettel Post cho khách mới duyệt hoặc vừa sửa địa chỉ / tiền / cân nặng / gói.
+
 final class VtpQuoteCache: ObservableObject {
     static let shared = VtpQuoteCache()
 
@@ -455,6 +484,13 @@ extension LiveClient {
             out[code] = .some((v as? NSNumber)?.intValue)
         }
         return (nil, out)
+    }
+
+    /// Dán địa chỉ khách gửi: máy chủ tách SĐT, nhờ Viettel Post đọc phường/tỉnh (chỉ hỏi cước, không tạo đơn).
+    func vtpParseAddress(_ text: String) async -> (error: String?, result: VtpParsedAddress?) {
+        let r = await apiCall("/api/vtp/parse-address", method: "POST", body: ["text": text], timeout: 25)
+        guard let r, r.0 == 200 else { return (Self.errorText(r, "Không hỏi được Viettel Post"), nil) }
+        return (nil, VtpParsedAddress(r.1))
     }
 
     /// Link in tem của các vận đơn theo khổ giấy đã chọn.

@@ -26,6 +26,13 @@ const fakeVtp = http.createServer((req, res) => {
     const okData = (data) => send({ status: 200, error: false, message: 'OK', data });
     if (req.url === '/wards') return send([]);
     if (req.url === '/v2/user/LoginVTP') return okData({ token: 'partner', phone: '0900000000', userId: 1 });
+    // Dán địa chỉ: Viettel Post đọc ra mã phường cũ; danh mục /wards rỗng nên máy chủ hỏi tên phường theo quận.
+    if (req.url === '/v2/order/getPriceAllNlp') {
+      const p = JSON.parse(body || '{}');
+      if (/Bến Nghé/.test(p.RECEIVER_ADDRESS)) return send({ SENDER_ADDRESS: {}, RECEIVER_ADDRESS: { PROVINCE_ID: 2, DISTRICT_ID: 43, WARD_ID: 772 }, RESULT: [] });
+      return send({ status: 200, error: true, message: 'Price does not apply to this itinerary!' });
+    }
+    if (req.url === '/v2/categories/listWards?districtId=43') return okData([{ WARDS_ID: 772, WARDS_NAME: 'PHƯỜNG BẾN NGHÉ', DISTRICT_ID: 43 }]);
     if (req.url === '/v2/user/listInventory') return okData([{ groupaddressId: 1, name: 'Shop', phone: '0900000000', address: '1 Lê Lợi, Phường Thuận Hoá, TP.Huế' }]);
     if (req.url === '/v2/order/createOrderNlp') {
       created += 1;
@@ -89,6 +96,24 @@ after(async () => {
   fakeVtp.close();
   await sleep(100);
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
+});
+
+test('dán địa chỉ: máy chủ trả phường/tỉnh Viettel Post hiểu, số nhà và SĐT', async () => {
+  const r = await api('/api/vtp/parse-address', { text: 'Chị Hoa 0905 123 456, 45 Lê Thánh Tôn, P.Bến Nghé, Q.1, TP.HCM' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, 'ok');
+  assert.equal(r.body.region, 'P.Bến Nghé, Q.1, TP.Hồ Chí Minh');
+  assert.equal(r.body.street, '45 Lê Thánh Tôn');
+  assert.equal(r.body.phone, '0905123456');
+  assert.equal(r.body.newPlace, 'Phường Sài Gòn, TP.Hồ Chí Minh');
+  const bad = await api('/api/vtp/parse-address', { text: 'gần chợ nha shop' });
+  assert.equal(bad.status, 200);
+  assert.equal(bad.body.status, 'none');
+  assert.equal(bad.body.region, '');
+  const saved = token;
+  token = '';
+  assert.equal((await api('/api/vtp/parse-address', { text: 'x' })).status, 401);
+  token = saved;
 });
 
 test('bấm tạo vận đơn hai lần cùng lúc: chỉ tạo một vận đơn, lần sau nhận lại đúng mã đó', async () => {

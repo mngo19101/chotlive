@@ -4,6 +4,7 @@ import express from 'express';
 import * as sqlite from '../../db.js';
 import { createLimiter } from '../../rate-limit.js';
 import * as vtp from '../../vtp.js';
+import { vtpParseAddress } from '../../vtp-parse-address.js';
 import { db } from '../database.js';
 import { usersDb } from '../accounts.js';
 import { flushStates, getStateForUser, statesByUserId } from '../states.js';
@@ -107,6 +108,18 @@ router.post('/api/vtp/quote', requireAuth, async (req, res) => {
     })
   );
   res.json({ ok: true, results });
+});
+
+// Dán địa chỉ khách gửi: Viettel Post đọc ra phường/tỉnh (chỉ hỏi cước, không tạo đơn).
+const vtpParseTries = createLimiter({ max: 40, windowMs: 60 * 1000 });
+router.post('/api/vtp/parse-address', requireAuth, async (req, res) => {
+  const userId = req.user.id;
+  if (vtpParseTries.retryAfter(userId) > 0) return res.status(429).json({ error: 'Dán quá nhiều lần, đợi một phút.' });
+  vtpParseTries.hit(userId);
+  const text = String(req.body?.text ?? '').slice(0, 2000);
+  const r = await vtpParseAddress(vtpStore, userId, text, { wards: vtpWards }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+  if (!r.ok) return res.status(400).json({ error: r.error || 'Lỗi' });
+  res.json(r);
 });
 
 // Bảng chọn dịch vụ cộng thêm: giá từng dịch vụ cho đúng đơn đang duyệt và gói đang chọn, chưa tạo đơn nào.

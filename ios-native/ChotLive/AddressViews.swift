@@ -60,8 +60,22 @@ struct AddressEditView: View {
     let customerId: String
     @EnvironmentObject var store: Store
     @EnvironmentObject var ui: AppUI
+    @EnvironmentObject var client: LiveClient
     @State private var address = DeliveryAddress()
     @State private var loaded = false
+    /// Chữ shop dán, giữ nguyên trong ô để dò lại (không lưu vào địa chỉ).
+    @State private var pasted = ""
+    @State private var paste = PasteState.idle
+    /// Chữ đang hỏi hoặc đã hỏi Viettel Post, để không hỏi lại cùng một đoạn.
+    @State private var askedText = ""
+    @State private var pendingText = ""
+    @State private var pasteTask: Task<Void, Never>?
+
+    private enum PasteState: Equatable {
+        case idle, loading
+        case done(VtpParsedAddress)
+        case failed(String)
+    }
 
     private var customer: Customer? { store.customers.first { $0.id == customerId } }
 
@@ -81,6 +95,7 @@ struct AddressEditView: View {
                         field("Họ tên", text: $address.receiver, placeholder: "")
                     }
                     section(.pin, "Địa chỉ nhận hàng") {
+                        pasteBox
                         field("Địa chỉ", text: $address.street, placeholder: "")
                         regionField
                     }
@@ -117,6 +132,176 @@ struct AddressEditView: View {
                 if address.receiver.isEmpty { address.receiver = c.nickname }
             }
         }
+        .onDisappear { pasteTask?.cancel() }
+    }
+
+    // MARK: Dán địa chỉ
+
+    /// Ô dán cao 2 dòng: dán xong chữ vẫn nằm nguyên để dò; xanh khi Viettel Post hiểu, đỏ khi không.
+    private var pasteBox: some View {
+        VStack(alignment: .leading, spacing: 6.4) {
+            HStack(spacing: 8) {
+                T("Dán địa chỉ khách gửi", 13, .semibold, Theme.muted)
+                Spacer(minLength: 0)
+                Button {
+                    guard let s = UIPasteboard.general.string, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    pasted = s
+                    askPaste(after: 0)
+                } label: {
+                    T(pasted.isEmpty ? "Dán" : "Dán lại", 13, .bold, pasted.isEmpty ? .white : Theme.ink)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(
+                            Capsule().fill(pasted.isEmpty ? Theme.orangeDeep : Theme.card)
+                                .overlay(Capsule().strokeBorder(pasted.isEmpty ? .clear : Theme.line, lineWidth: 1))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+            TextField("", text: $pasted,
+                      prompt: Text("Dán nguyên tin nhắn của khách, Viettel Post sẽ tự tìm phường / tỉnh").foregroundColor(Theme.placeholder),
+                      axis: .vertical)
+                .font(.bv(15, .medium))
+                .foregroundColor(Theme.ink)
+                .lineLimit(2, reservesSpace: true)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(pasteFill)
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(pasteBorder, lineWidth: 1.5))
+                )
+                .onChange(of: pasted) { _ in askPaste(after: 700_000_000) }
+            pasteStatus
+        }
+    }
+
+    private var pasteOk: Bool {
+        if case .done(let r) = paste { return r.status == .ok }
+        return false
+    }
+
+    private var pasteBad: Bool {
+        switch paste {
+        case .done(let r): return r.status != .ok
+        case .failed: return true
+        default: return false
+        }
+    }
+
+    private var pasteFill: Color { pasteOk ? Theme.greenSoft : pasteBad ? Theme.redSoft : Theme.field }
+
+    private var pasteBorder: Color {
+        if pasteOk { return Theme.green.opacity(0.55) }
+        if pasteBad { return Theme.red.opacity(0.5) }
+        if paste == .loading { return Theme.orange }
+        return Theme.line
+    }
+
+    @ViewBuilder private var pasteStatus: some View {
+        switch paste {
+        case .idle:
+            EmptyView()
+        case .loading:
+            HStack(spacing: 7) {
+                ProgressView().scaleEffect(0.75).frame(width: 18, height: 18)
+                T("Viettel Post đang đọc địa chỉ…", 12.8, .bold, Theme.muted)
+            }
+        case .done(let r) where r.status == .ok:
+            HStack(alignment: .top, spacing: 7) {
+                statusDot(.check, Theme.green)
+                VStack(alignment: .leading, spacing: 2) {
+                    T(r.accepted ? "Đã dùng kết quả Viettel Post: \(r.place)" : "Viettel Post hiểu: \(r.place)", 12.8, .bold, Theme.green)
+                    if !r.newPlace.isEmpty { T("Nay thuộc \(r.newPlace)", 12, .medium, Theme.muted) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        case .done(let r):
+            HStack(alignment: .top, spacing: 7) {
+                statusDot(nil, Theme.red)
+                VStack(alignment: .leading, spacing: 7) {
+                    T(r.message.isEmpty ? "Viettel Post chưa nhận ra phường / tỉnh" : r.message, 12.8, .bold, Theme.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if r.status == .guess, !r.guessRegion.isEmpty {
+                        Button { acceptGuess(r) } label: {
+                            T("Dùng kết quả này", 13, .bold, Theme.ink)
+                                .padding(.horizontal, 13)
+                                .frame(height: 30)
+                                .background(Capsule().fill(Theme.card).overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        case .failed(let msg):
+            HStack(alignment: .top, spacing: 7) {
+                statusDot(nil, Theme.red)
+                T(msg, 12.8, .bold, Theme.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func statusDot(_ icon: IconName?, _ color: Color) -> some View {
+        ZStack {
+            Circle().fill(color)
+            if let icon {
+                Icon(name: icon, size: 10, weight: 3, color: .white)
+            } else {
+                T("!", 11, .heavy, .white)
+            }
+        }
+        .frame(width: 18, height: 18)
+    }
+
+    /// Hỏi Viettel Post sau khi shop ngừng gõ/dán một chút; cùng đoạn chữ thì không hỏi lại.
+    private func askPaste(after delay: UInt64) {
+        let text = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Bấm "Dán" đổi chữ nên onChange gọi lại ngay sau: cùng đoạn đang chờ thì để lần hỏi ngay chạy tiếp.
+        guard text != askedText, text != pendingText else { return }
+        pasteTask?.cancel()
+        pendingText = text
+        guard !text.isEmpty else {
+            askedText = ""
+            paste = .idle
+            return
+        }
+        pasteTask = Task { @MainActor in
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            guard !Task.isCancelled else { return }
+            askedText = text
+            // Chưa kết nối Viettel Post thì máy chủ trả lời "Chưa kết nối Viettel Post", hiện ngay dưới ô.
+            paste = .loading
+            let r = await client.vtpParseAddress(text)
+            // Shop đã sửa chữ trong lúc chờ: kết quả này không còn đúng đoạn đang hiện.
+            guard !Task.isCancelled, text == pasted.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            if let res = r.result {
+                paste = .done(res)
+                applyPaste(res)
+            } else {
+                // Lỗi mạng/máy chủ: bấm "Dán lại" với cùng đoạn chữ thì được hỏi lại.
+                askedText = ""
+                pendingText = ""
+                paste = .failed(r.error ?? "Không hỏi được Viettel Post")
+            }
+        }
+    }
+
+    /// Shop đã xem phường Viettel Post đoán và thấy đúng: điền khu vực đó.
+    private func acceptGuess(_ r: VtpParsedAddress) {
+        var a = r
+        a.status = .ok
+        a.region = r.guessRegion
+        a.accepted = true
+        paste = .done(a)
+        address.region = a.region
+    }
+
+    /// Điền theo đúng câu trả lời của Viettel Post. Không hiểu thì xoá khu vực cũ để shop chọn lại, không đoán.
+    private func applyPaste(_ r: VtpParsedAddress) {
+        if !r.phone.isEmpty { address.phone = r.phone }
+        if !r.street.isEmpty { address.street = r.street }
+        address.region = r.status == .ok ? r.region : ""
     }
 
     private func section<Content: View>(_ icon: IconName, _ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -163,7 +348,7 @@ struct AddressEditView: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    T(regionText, 16, .semibold)
+                    (address.region.isEmpty ? T("Chọn khu vực", 16, .medium, pasteBad ? Theme.red : Theme.placeholder) : T(regionText, 16, .semibold))
                         .lineSpacing(2)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,7 +359,7 @@ struct AddressEditView: View {
                 .padding(.trailing, 16)
                 .padding(.vertical, 11.5)
                 .frame(minHeight: 50)
-                .cardStyle(16, fill: Theme.field)
+                .cardStyle(16, fill: Theme.field, border: pasteBad && address.region.isEmpty ? Theme.red : Theme.line)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
