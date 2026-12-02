@@ -1776,6 +1776,41 @@ struct VtpExportSheet: View {
         webKey(g).flatMap { webFees.fee($0) } != nil
     }
 
+    /// Vì sao chưa hỏi được giá theo tài khoản (nil = hỏi được).
+    private var accountPriceBlocker: String? {
+        guard priceClient == nil else { return nil }
+        let logged = vtpDrafts.loggedInClients.filter { !$0.sessionExpired }
+        if logged.isEmpty { return "chưa đăng nhập Viettel Post ở phần 2 (Đẩy nháp) hoặc phiên đã hết." }
+        if api, vtpDrafts.matchingPartner(client.vtp?.phone) == nil {
+            let p2 = logged.map(\.accountLabel).joined(separator: ", ")
+            return "tài khoản phần 2 (\(p2)) không trùng tài khoản phần 1 (\(client.vtp?.phone ?? "chưa rõ số"))."
+        }
+        return "phần 2 chưa tải được kho lấy hàng. Mở Tôi › ViettelPost › phần 2 để tải lại kho."
+    }
+
+    /// Dưới ô cước: giá đang hiện chưa phải giá theo tài khoản thì nói rõ vì sao, kèm nút hỏi lại.
+    @ViewBuilder private func accountPriceNote(_ g: Vtp.Group) -> some View {
+        if !feeIsAccountPrice(g) {
+            if let why = accountPriceBlocker {
+                T("Chưa dùng giá ưu đãi của tài khoản: \(why)", 12, .semibold, Theme.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let k = webKey(g) {
+                if let e = webFees.error(k) {
+                    T("Hỏi giá ưu đãi của tài khoản bị lỗi: \(e)", 12, .semibold, Theme.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    T("Chưa có giá ưu đãi của tài khoản, đang dùng giá thường.", 12, .semibold, Theme.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    webFees.forget(k)
+                    loadQuotes()
+                } label: { T("Hỏi lại giá ưu đãi", 12.5, .bold, Theme.accent) }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func cacheKey(_ g: Vtp.Group) -> String {
         VtpQuoteCache.key(account: client.currentAccountKey, sender: client.vtp?.sender?.id ?? "",
                           signature: VtpQuote.signature(g, service: service))
@@ -1947,6 +1982,7 @@ struct VtpExportSheet: View {
                             T(q?.error ?? "Cước chưa tính", 13, .semibold, q == nil ? Theme.muted : Theme.red)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        if !busy { accountPriceNote(g) }
                     }
                     detailBox("GHI CHÚ CHO BƯU TÁ") {
                         T(s.note.isEmpty ? "Trống" : s.note, 13.5, .medium, s.note.isEmpty ? Theme.muted : Theme.ink)
@@ -2124,15 +2160,24 @@ struct VtpExportSheet: View {
         let s = g.summary
         let start = Calendar.current.startOfDay(for: Clock.now)
         let olderDay = g.orders.first { $0.lastTs < start }.map { dayMonth($0.lastTs) }
-        return Button {
-            guard !g.isBad, !SwipeClock.justSwiped else { return }
-            var next = pick
-            if on { next.remove(g.id) } else { next.insert(g.id) }
-            selected = next
-            touched = true
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                TickCircle(on: on && !g.isBad, enabled: !g.isBad).padding(.top, 1)
+        // Chỉ bấm vào vòng tròn mới chọn / bỏ chọn khách: lướt danh sách chạm vào thẻ không chọn nhầm nữa.
+        return HStack(alignment: .top, spacing: 12) {
+                Button {
+                    guard !g.isBad, !SwipeClock.justSwiped else { return }
+                    var next = pick
+                    if on { next.remove(g.id) } else { next.insert(g.id) }
+                    selected = next
+                    touched = true
+                } label: {
+                    // Vùng bấm rộng hơn vòng tròn (44 điểm) cho dễ trúng, không đẩy lệch bố cục thẻ.
+                    TickCircle(on: on && !g.isBad, enabled: !g.isBad)
+                        .padding(.top, 1)
+                        .padding(10)
+                        .contentShape(Rectangle())
+                        .padding(-10)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(on ? "Bỏ chọn khách" : "Chọn khách")
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline) {
                         T(s.receiver.isEmpty ? g.customer.nickname : s.receiver, 15, .bold).lineLimit(1)
@@ -2219,8 +2264,6 @@ struct VtpExportSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func tagList(_ g: Vtp.Group, olderDay: String?) -> [(String, Color, Color)] {

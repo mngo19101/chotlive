@@ -266,6 +266,12 @@ final class VtpWebFeeCache: ObservableObject {
 
     func isQuoting(_ key: String) -> Bool { quoting.contains(key) }
 
+    /// Bỏ giá / lỗi đã nhớ của một khách để hỏi lại ngay.
+    func forget(_ key: String) {
+        entries[key] = nil
+        errors[key] = nil
+    }
+
     /// Hỏi lần lượt từng khách chưa có giá (giãn cách nhỏ, Viettel Post chặn nếu gửi dồn dập).
     func fetch(_ need: [(key: String, group: Vtp.Group)], service: String, client: VtpDraftClient, kho: VtpDraftKho) {
         let todo = need.filter { fee($0.key) == nil && error($0.key) == nil && !quoting.contains($0.key) }

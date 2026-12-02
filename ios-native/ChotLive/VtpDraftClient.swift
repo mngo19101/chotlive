@@ -599,7 +599,9 @@ final class VtpDraftClient: ObservableObject {
                 note("Cước theo tài khoản: \(fee)đ", "", ok: true)
                 return fee
             case .failure(let e):
-                failure = e
+                // Kèm HTTP và đầu câu trả lời (đã che số) để biết Viettel Post trả gì khi không đọc được cước.
+                let snippet = VtpMask.text(String(r.text.prefix(160)))
+                failure = .server("\(e.localizedDescription) (kiểu \(type), HTTP \(r.status)): \(snippet)")
             }
         }
         note("Cước theo tài khoản", failure.localizedDescription, ok: false)
