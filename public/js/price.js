@@ -17,15 +17,43 @@ export const stripAccents = (s) =>
   String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
 /**
- * Một chữ cái hoặc "mã" dính liền trước số vẫn là mã: "l40", "m39", "x40", "mã150" là 40k, 39k, 40k, 150k.
- * Hai chữ trở lên thì không ("sl40", "xl40", "size38"); số đứng ngay trước chữ cũng không ("8h30", "1m2").
+ * Chữ dính liền trước số, bao nhiêu chữ cũng được, vẫn là mã: "l40", "m39", "cb200", "xl40", "size38", "mã150".
+ * Chữ đó lại dính sau một số thì không ("8h30", "1m2", "2kg50").
  * Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
  * Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000.
  * Không tính khi số đó là số lượng hoặc một giá khác: "1tr 2 cái", "1tr 200k".
  * Giống regex của PriceParser trên app iPhone và Android.
  */
 const RE =
-  /(?:(?<![a-z\d])|(?<=^[a-z]|[^a-z\d][a-z])|(?<=^ma|[^a-z\d]ma))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))/g;
+  /(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))/g;
+
+/**
+ * Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". "mã" có luật riêng (CODE_BEFORE).
+ * Giống NOT_CODE_WORD của app iPhone và Android.
+ */
+const NOT_CODE_WORD = /^(?:ma|chot|lay|mua|gia|order|ship)$/;
+
+/**
+ * Các chữ dính liền ngay trước vị trí cuối của `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì ''.
+ * Giống codeLetters của app iPhone và Android.
+ */
+function codeLetters(before) {
+  let i = before.length;
+  while (i > 0 && before[i - 1] >= 'a' && before[i - 1] <= 'z') i--;
+  const word = before.slice(i);
+  return NOT_CODE_WORD.test(word) ? '' : word;
+}
+
+/**
+ * Số nằm trong một tên người được tag: "@maily3983", "@ngoc_anh95", "@m55". Cụm chữ liền nhau trước số bắt đầu bằng "@"
+ * và có chữ cái. "@30" không có chữ nên vẫn là giá. Giống isMention của app iPhone và Android.
+ */
+function isMention(before) {
+  let i = before.length;
+  while (i > 0 && !/\s/.test(before[i - 1])) i--;
+  const chunk = before.slice(i);
+  return chunk.startsWith('@') && /[a-z]/.test(chunk);
+}
 
 /**
  * Số điện thoại Việt Nam (0… hoặc +84…), kể cả viết tách bằng dấu cách, chấm, gạch:
@@ -51,16 +79,15 @@ function maskPhones(s) {
     .replace(DATE_RE, (m) => '#'.repeat(m.length));
 }
 
-/** Số ngay sau "size", "sz", "sl", "số lượng" là size/số lượng: "size 38", "sl: 2". */
-const SIZE_QTY_BEFORE = /(?<![a-z\d])(?:size|sz|sl|so luong)\s*:?\s*$/;
+/** Số ngay sau "size", "sz", "sl", "số lượng" và một dấu cách hoặc ":" là size/số lượng: "size 38", "sl: 2".
+ * Viết dính liền ("size38", "sl40") thì là mã như mọi chữ dính số khác. */
+const SIZE_QTY_BEFORE = /(?<![a-z\d])(?:size|sz|sl|so luong)(?:\s*:\s*|\s+)$/;
 /** Số 1-2 chữ số ngay trước "cái", "đôi", "kg"... là số lượng/cân nặng: "lấy 2 cái", "50 kg". */
 const QTY_AFTER = /^\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon)(?![a-z\d])/;
 /** Có "mã" đứng trước thì vẫn là mã: "mã 99 bộ đồ". */
 const CODE_BEFORE = /(?<![a-z\d])ma\s*$/;
-/** Một chữ cái (dính liền hoặc cách một dấu cách) đứng ngay trước số: "x2", "s 2". "mã 5" không tính. */
-const LETTER_DIGIT_BEFORE = /(?<![a-z\d])[a-z]\s?$/;
-/** Tên món giữ lại số đứng sau "mã" hoặc dính liền một chữ ("m39"). */
-const NAME_CODE_BEFORE = /(?<![a-z\d])(?:ma\s*|[a-z])$/;
+/** Một chữ cái đứng riêng, cách một dấu cách trước số: "x 2", "s 2". "mã 5" không tính. */
+const SPACED_LETTER_BEFORE = /(?<![a-z\d])[a-z]\s$/;
 
 /** Số ở vị trí [start, end) của s là size hoặc số lượng, không phải giá. Giống isSizeOrQty trên app iPhone và Android. */
 function isSizeOrQty(s, start, end, rawNum, unit) {
@@ -97,9 +124,13 @@ function priceTokens(s, opts = {}) {
     if (digitsOnly.length >= 9) continue; // số điện thoại / mã đơn
     // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
     if (digitsOnly.length >= 4 && digitsOnly.startsWith('0')) continue;
+    const lead = s.slice(0, m.index);
+    if (isMention(lead)) continue;
+    // Từ hai chữ trở lên dính số 0 đứng đầu là số thứ tự mã hàng, không phải giá: "MH01", "VE01". "B03" vẫn là 3k như trước.
+    if (codeLetters(lead).length >= 2 && digitsOnly.startsWith('0')) continue;
     if (isSizeOrQty(s, m.index, m.index + rawMatch.length, rawNum, unit)) continue;
-    // Một chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "x 2".
-    if (!unit && /^\d$/.test(rawNum) && LETTER_DIGIT_BEFORE.test(s.slice(0, m.index))) continue;
+    // Chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "mix2", "x 2".
+    if (!unit && /^\d$/.test(rawNum) && (codeLetters(lead) || SPACED_LETTER_BEFORE.test(lead))) continue;
 
     const isGrouped = /^\d{1,3}(?:[.,]\d{3})+$/.test(rawNum);
     // "2.500k" là 2.500 nghìn; riêng "1.500tr" vẫn đọc là 1,5 triệu.
@@ -145,8 +176,8 @@ export function parsePrice(text, opts = {}) {
 
 /** Chữ nối giữa các mã và số lượng "x2" ngay sau giá ("150kx2"). Giống fillers của app. */
 const CODE_FILLERS = /(?<![a-z\d])(?:ma|va|voi|[x×]\s?\d{1,2})(?![a-z\d])|[\s,;+&/.-]/g;
-/** Phần đứng ngay trước một số và đi cùng số đó: "mã ", "L ", "x " hoặc một chữ dính liền ("m39"). Giống codeLead của app. */
-const CODE_PREFIX = /(?<![a-z\d])(?:ma\s*|[lx]\s*|[a-z])$/;
+/** Phần đứng ngay trước một số và đi cùng số đó: "mã ", "L ", "x " hoặc các chữ dính liền ("m39", "cb200"). Giống codeLead của app. */
+const CODE_PREFIX = /(?<![a-z\d])(?:ma\s*|[lx]\s*|(?!(?:chot|lay|mua|gia|order|ship)$)[a-z]+)$/;
 
 /**
  * Bình luận chỉ ghi mã/giá, ví dụ "280", "mã 150, 180", "m39". "Mã 130 giá sao" là hỏi giá nên không tính.
@@ -242,11 +273,12 @@ export function extractProductInfo(comment = '', price = 0) {
   const hasTimesQty = !!timesQty(str);
 
   // 3. Chỉ xoá cụm giá tiền đã nhận diện (giữ nguyên size 2, max 3).
-  // Số đứng sau "mã" hoặc dính liền một chữ là mã sản phẩm: "chốt mã 268" giữ tên "Mã 268", "chốt m39" giữ "M39".
+  // Số đứng sau "mã" hoặc dính liền chữ là mã sản phẩm: "chốt mã 268" giữ tên "Mã 268", "chốt m39" giữ "M39", "chốt cb200" giữ "Cb200".
   // Vị trí lấy từ chuỗi đã bỏ dấu: chuỗi NFC bỏ dấu vẫn đủ số ký tự nên cắt thẳng trên chuỗi gốc được.
   const { matchText, index } = parsePriceWithMatch(str);
-  if (matchText && index >= 0 && !NAME_CODE_BEFORE.test(stripAccents(str.slice(0, index)).toLowerCase())) {
-    str = str.slice(0, index) + str.slice(index + matchText.length);
+  if (matchText && index >= 0) {
+    const before = stripAccents(str.slice(0, index)).toLowerCase();
+    if (!CODE_BEFORE.test(before) && !codeLetters(before)) str = str.slice(0, index) + str.slice(index + matchText.length);
   }
   if (hasTimesQty) str = str.replace(TIMES_QTY_RE, (m) => m.replace(/[x×]\s?\d{1,2}$/i, ''));
 

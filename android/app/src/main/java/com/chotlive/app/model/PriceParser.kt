@@ -5,13 +5,13 @@ import kotlin.math.roundToLong
 
 /** Bắt giá từ bình luận (port từ public/js/price.js). "59" -> 59.000, "5k" -> 5.000, "1tr2" -> 1.200.000. */
 object PriceParser {
-    /** Một chữ cái hoặc "mã" dính liền trước số vẫn là mã: "l40", "m39", "x40", "mã150" là 40k, 39k, 40k, 150k.
-     *  Hai chữ trở lên thì không ("sl40", "xl40", "size38"); số đứng ngay trước chữ cũng không ("8h30", "1m2").
+    /** Chữ dính liền trước số, bao nhiêu chữ cũng được, vẫn là mã: "l40", "m39", "cb200", "xl40", "size38", "mã150".
+     *  Chữ đó lại dính sau một số thì không ("8h30", "1m2", "2kg50").
      *  Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
      *  Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
      *  trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js. */
     private val regex = Regex(
-        """(?:(?<![a-z\d])|(?<=^[a-z]|[^a-z\d][a-z])|(?<=^ma|[^a-z\d]ma))(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"""
+        """(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"""
     )
     private val grouped = Regex("""^\d{1,3}(?:[.,]\d{3})+$""")
     private val marks = Regex("""\p{Mn}+""")
@@ -41,17 +41,33 @@ object PriceParser {
             .replace("đ", "d").replace("Đ", "D")
             .let { Normalizer.normalize(it, Normalizer.Form.NFC) }
 
-    /** Số ngay sau "size", "sz", "sl", "số lượng" là size/số lượng: "size 38", "sl: 2". */
-    private val sizeQtyBefore = Regex("""(?<![a-z\d])(?:size|sz|sl|so luong)\s*:?\s*$""")
+    /** Số ngay sau "size", "sz", "sl", "số lượng" và một dấu cách hoặc ":" là size/số lượng: "size 38", "sl: 2".
+     *  Viết dính liền ("size38", "sl40") thì là mã như mọi chữ dính số khác. */
+    private val sizeQtyBefore = Regex("""(?<![a-z\d])(?:size|sz|sl|so luong)(?:\s*:\s*|\s+)$""")
     /** Số 1-2 chữ số ngay trước "cái", "đôi", "kg"... là số lượng/cân nặng: "lấy 2 cái", "50 kg". */
     private val qtyAfter = Regex("""^\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon)(?![a-z\d])""")
     /** Có "mã" đứng trước thì vẫn là mã: "mã 99 bộ đồ". */
     private val codeBefore = Regex("""(?<![a-z\d])ma\s*$""")
     private val oneOrTwoDigits = Regex("""^\d{1,2}$""")
-    /** Một chữ cái dính liền trước số ("m39"): chữ đó là một phần của mã, ghi "M39". */
-    private val letterBefore = Regex("""(?<![a-z\d])[a-z]$""")
-    /** Một chữ cái (dính liền hoặc cách một dấu cách) đứng ngay trước số: "x2", "s 2". "mã 5" không tính. */
-    private val letterDigitBefore = Regex("""(?<![a-z\d])[a-z]\s?$""")
+    /** Một chữ cái đứng riêng, cách một dấu cách trước số: "x 2", "s 2". "mã 5" không tính. */
+    private val spacedLetterBefore = Regex("""(?<![a-z\d])[a-z]\s$""")
+
+    /** Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". Giống NOT_CODE_WORD của public/js/price.js. */
+    private val notCodeWords = setOf("ma", "chot", "lay", "mua", "gia", "order", "ship")
+
+    /** Các chữ dính liền ngay trước cuối `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì "".
+     *  Giống codeLetters của public/js/price.js. */
+    private fun codeLetters(before: String): String {
+        val word = before.takeLastWhile { it in 'a'..'z' }
+        return if (word in notCodeWords) "" else word
+    }
+
+    /** Số nằm trong một tên được tag: "@maily3983", "@ngoc_anh95". "@30" không có chữ nên vẫn là giá.
+     *  Giống isMention của public/js/price.js. */
+    private fun isMention(before: String): Boolean {
+        val chunk = before.takeLastWhile { !it.isWhitespace() }
+        return chunk.startsWith("@") && chunk.any { it in 'a'..'z' }
+    }
 
     /** Số ở vị trí [start, end) của s là size hoặc số lượng, không phải giá. Giống isSizeOrQty của public/js/price.js. */
     private fun isSizeOrQty(s: String, start: Int, end: Int, rawNum: String, unit: String): Boolean {
@@ -82,9 +98,14 @@ object PriceParser {
             if (digitsOnly.length >= 9) continue // số điện thoại / mã đơn
             // Số 0 đứng đầu và từ 4 chữ số là số điện thoại dở dang: "0912".
             if (digitsOnly.length >= 4 && digitsOnly.startsWith("0")) continue
+            val before = s.substring(0, m.range.first)
+            if (isMention(before)) continue
+            val letters = codeLetters(before)
+            // Từ hai chữ trở lên dính số 0 đứng đầu là số thứ tự mã hàng, không phải giá: "MH01", "VE01". "B03" vẫn là 3k.
+            if (letters.length >= 2 && digitsOnly.startsWith("0")) continue
             if (isSizeOrQty(s, m.range.first, m.range.last + 1, rawNum, unit)) continue
-            // Một chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "x 2".
-            if (unit.isEmpty() && rawNum.length == 1 && letterDigitBefore.containsMatchIn(s.substring(0, m.range.first))) continue
+            // Chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "mix2", "x 2".
+            if (unit.isEmpty() && rawNum.length == 1 && (letters.isNotEmpty() || spacedLetterBefore.containsMatchIn(before))) continue
 
             val isGrouped = grouped.matches(rawNum)
             // "2.500k" là 2.500 nghìn; riêng "1.500tr" vẫn đọc là 1,5 triệu.
@@ -111,19 +132,18 @@ object PriceParser {
             }
             v = Math.round(v).toDouble()
             if (v < minPrice || v > maxPrice) continue
-            val before = s.substring(0, m.range.first)
-            val letter = if (letterBefore.containsMatchIn(before)) before.takeLast(1).uppercase() else ""
-            found.add(Token(m.range.first, m.range.last + 1, letter + rawNum + unit + trail, v.roundToLong().toInt()))
+            // Chữ dính liền là một phần của mã: "cb200" ghi "CB200".
+            found.add(Token(m.range.first, m.range.last + 1, letters.uppercase() + rawNum + unit + trail, v.roundToLong().toInt()))
         }
         return found
     }
 
     /** Các số đi liền nhau chỉ cách bởi "với", "và", dấu phẩy... ("120 với 180"). */
-    private val connector = Regex("""^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s*|l\s*|[a-z])?$""")
-    /** Phần đứng trước mã được tô cùng mã: "mã ", "L ", hoặc một chữ dính liền ("m39"). */
-    private val codePrefix = Regex("""(?<![a-z\d])(?:ma\s*|l\s*|[a-z])$""")
+    private val connector = Regex("""^\s*(?:[,;+&/-]|va|voi)?\s*(?:ma\s*|l\s*|(?!(?:chot|lay|mua|gia|order|ship)$)[a-z]+)?$""")
+    /** Phần đứng trước mã được tô cùng mã: "mã ", "L ", hoặc các chữ dính liền ("m39", "cb200"). */
+    private val codePrefix = Regex("""(?<![a-z\d])(?:ma\s*|l\s*|(?!(?:chot|lay|mua|gia|order|ship)$)[a-z]+)$""")
     /** Phần đứng ngay trước một số và đi cùng số đó, thêm "x " số lượng. Giống CODE_PREFIX của public/js/price.js. */
-    private val codeLead = Regex("""(?<![a-z\d])(?:ma\s*|[lx]\s*|[a-z])$""")
+    private val codeLead = Regex("""(?<![a-z\d])(?:ma\s*|[lx]\s*|(?!(?:chot|lay|mua|gia|order|ship)$)[a-z]+)$""")
     /** Chữ nối giữa các mã và số lượng "x2" ngay sau giá ("150kx2"). Giống CODE_FILLERS của public/js/price.js. */
     private val fillers = Regex("""(?<![a-z\d])(?:ma|va|voi|[x×]\s?\d{1,2})(?![a-z\d])|[\s,;+&/.-]""")
 

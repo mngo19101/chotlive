@@ -34,7 +34,7 @@ class PriceParserTest {
 
     @Test
     fun letterLBeforeNumberIsAPrice() {
-        for ((text, price) in listOf("L40" to 40000, "l40" to 40000, "chốt L40" to 40000, "L 40" to 40000, "L150k" to 150000, "sl40" to 0, "xl40" to 0))
+        for ((text, price) in listOf("L40" to 40000, "l40" to 40000, "chốt L40" to 40000, "L 40" to 40000, "L150k" to 150000, "sl40" to 40000, "xl40" to 40000))
             assertEquals(text, price, PriceParser.parse(text))
         for (text in listOf("L40", "L 40", "L40, L50")) assertTrue(text, PriceParser.isOnlyCodes(text))
         assertEquals(listOf(40000, 50000), PriceParser.orderTokens("L40 L50").map { it.price })
@@ -85,7 +85,7 @@ class PriceParserTest {
     /** Cùng danh sách với CODE_VECTORS của test/price.test.js. */
     private val codeVectors = listOf(
         "150kx2" to 150000, "150x2" to 150000, "150kx 2" to 150000, "mã150" to 150000, "ma150" to 150000, "m150" to 150000,
-        "m39" to 39000, "x40" to 40000, "a12" to 12000, "sl40" to 0, "xl40" to 0, "size38" to 0, "8h30" to 0, "1m2" to 0,
+        "m39" to 39000, "x40" to 40000, "a12" to 12000, "sl40" to 40000, "xl40" to 40000, "size38" to 38000, "8h30" to 0, "1m2" to 0,
         "1500" to 1500000, "1200" to 1200000, "1.500" to 1500000, "9999" to 9999000, "12000" to 12000,
         "0912 345 67" to 0, "0912 345 67 150" to 150000, "0912" to 0, "ngày 29/11/2026 lấy 150" to 150000, "x2" to 0, "s2" to 0, "x 2" to 0, "mã 5" to 5000,
         "29/11" to 0, "5/12" to 0, "29/11 lấy 150" to 150000, "120/180" to 180000,
@@ -100,6 +100,24 @@ class PriceParserTest {
         assertEquals(listOf("M39", "M40"), PriceParser.orderTokens("m39 m40").map { it.code })
         assertEquals(listOf("150"), PriceParser.orderTokens("mã150").map { it.code })
         assertEquals(listOf("m39"), PriceParser.segments("chốt m39").filter { it.isCode }.map { it.text })
+    }
+
+    /** Cùng danh sách với MULTI_LETTER_VECTORS của test/price.test.js. */
+    private val multiLetter = listOf(
+        "cb200" to 200000, "CB200" to 200000, "chốt cb200" to 200000, "cb200k" to 200000, "xxl150" to 150000, "Hc19" to 19000,
+        "chốt200" to 200000, "chốt5" to 5000, "ma5" to 5000, "cb5" to 0, "mix2" to 0, "cb20 cái" to 0, "2kg50" to 0,
+        "size 38" to 0, "sl:2" to 0, "Mh01" to 0, "VE01" to 0, "B03" to 3000, "@maily3983" to 0, "@ngoc_anh95" to 0,
+        "@m55 dài k c" to 0, "@30" to 30000, "@@ÁNH1008❤️ 15k" to 15000,
+    )
+
+    @Test
+    fun manyLettersBeforeNumberAreCodes() {
+        for ((text, price) in multiLetter) assertEquals(text, price, PriceParser.parse(text))
+        for (text in listOf("cb200", "CB200", "cb200 cb300", "size38")) assertTrue(text, PriceParser.isOnlyCodes(text))
+        for (text in listOf("Mh01", "chốt200", "@maily3983", "cb5")) assertFalse(text, PriceParser.isOnlyCodes(text))
+        assertEquals(listOf("CB200", "CB300"), PriceParser.orderTokens("cb200 cb300").map { it.code })
+        assertEquals(listOf("200"), PriceParser.orderTokens("chốt200").map { it.code })
+        assertEquals(listOf("cb200"), PriceParser.segments("chốt cb200").filter { it.isCode }.map { it.text })
     }
 
     @Test

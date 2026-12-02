@@ -31,7 +31,7 @@ final class PriceParserTests: XCTestCase {
     }
 
     func testLetterLBeforeNumberIsAPrice() {
-        let cases: [(String, Int)] = [("L40", 40000), ("l40", 40000), ("chốt L40", 40000), ("L 40", 40000), ("L150k", 150000), ("sl40", 0), ("xl40", 0)]
+        let cases: [(String, Int)] = [("L40", 40000), ("l40", 40000), ("chốt L40", 40000), ("L 40", 40000), ("L150k", 150000), ("sl40", 40000), ("xl40", 40000)]
         for (text, price) in cases { XCTAssertEqual(PriceParser.parse(text), price, text) }
         for text in ["L40", "L 40", "L40, L50"] { XCTAssertTrue(PriceParser.isOnlyCodes(text), text) }
         XCTAssertEqual(PriceParser.orderTokens("L40 L50").map(\.price), [40000, 50000])
@@ -49,7 +49,7 @@ final class PriceParserTests: XCTestCase {
     /// Cùng danh sách với CODE_VECTORS của test/price.test.js.
     private let codeVectors: [(String, Int)] = [
         ("150kx2", 150000), ("150x2", 150000), ("150kx 2", 150000), ("mã150", 150000), ("ma150", 150000), ("m150", 150000),
-        ("m39", 39000), ("x40", 40000), ("a12", 12000), ("sl40", 0), ("xl40", 0), ("size38", 0), ("8h30", 0), ("1m2", 0),
+        ("m39", 39000), ("x40", 40000), ("a12", 12000), ("sl40", 40000), ("xl40", 40000), ("size38", 38000), ("8h30", 0), ("1m2", 0),
         ("1500", 1_500_000), ("1200", 1_200_000), ("1.500", 1_500_000), ("9999", 9_999_000), ("12000", 12000),
         ("0912 345 67", 0), ("0912 345 67 150", 150000), ("0912", 0), ("ngày 29/11/2026 lấy 150", 150000),
         ("x2", 0), ("s2", 0), ("x 2", 0), ("mã 5", 5000), ("29/11", 0), ("5/12", 0), ("29/11 lấy 150", 150000), ("120/180", 180000),
@@ -63,6 +63,23 @@ final class PriceParserTests: XCTestCase {
         XCTAssertEqual(PriceParser.orderTokens("m39 m40").map(\.code), ["M39", "M40"])
         XCTAssertEqual(PriceParser.orderTokens("mã150").map(\.code), ["150"])
         XCTAssertEqual(PriceParser.segments("chốt m39").filter(\.isCode).map(\.text), ["m39"])
+    }
+
+    /// Cùng danh sách với MULTI_LETTER_VECTORS của test/price.test.js.
+    private let multiLetter: [(String, Int)] = [
+        ("cb200", 200000), ("CB200", 200000), ("chốt cb200", 200000), ("cb200k", 200000), ("xxl150", 150000), ("Hc19", 19000),
+        ("chốt200", 200000), ("chốt5", 5000), ("ma5", 5000), ("cb5", 0), ("mix2", 0), ("cb20 cái", 0), ("2kg50", 0),
+        ("size 38", 0), ("sl:2", 0), ("Mh01", 0), ("VE01", 0), ("B03", 3000), ("@maily3983", 0), ("@ngoc_anh95", 0),
+        ("@m55 dài k c", 0), ("@30", 30000), ("@@ÁNH1008❤️ 15k", 15000),
+    ]
+
+    func testManyLettersBeforeNumberAreCodes() {
+        for (text, price) in multiLetter { XCTAssertEqual(PriceParser.parse(text), price, text) }
+        for text in ["cb200", "CB200", "cb200 cb300", "size38"] { XCTAssertTrue(PriceParser.isOnlyCodes(text), text) }
+        for text in ["Mh01", "chốt200", "@maily3983", "cb5"] { XCTAssertFalse(PriceParser.isOnlyCodes(text), text) }
+        XCTAssertEqual(PriceParser.orderTokens("cb200 cb300").map(\.code), ["CB200", "CB300"])
+        XCTAssertEqual(PriceParser.orderTokens("chốt200").map(\.code), ["200"])
+        XCTAssertEqual(PriceParser.segments("chốt cb200").filter(\.isCode).map(\.text), ["cb200"])
     }
 
     func testPhoneIsNotOnlyCodes() {

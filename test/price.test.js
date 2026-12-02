@@ -7,8 +7,8 @@ import { summarizeGroup } from '../public/js/vtp-export.js';
 const { isOnlyCodes, parsePrice } = price;
 const parseMoneyInput = (text) => price.parseMoneyInput(text);
 
-test('"L40" (lấy 40) là giá 40.000, "sl40"/"xl40" thì không', () => {
-  for (const [text, v] of [['L40', 40000], ['l40', 40000], ['chốt L40', 40000], ['L 40', 40000], ['L150k', 150000], ['sl40', null], ['xl40', null]])
+test('"L40" (lấy 40) là giá 40.000, "sl40"/"xl40" dính liền cũng là giá', () => {
+  for (const [text, v] of [['L40', 40000], ['l40', 40000], ['chốt L40', 40000], ['L 40', 40000], ['L150k', 150000], ['sl40', 40000], ['xl40', 40000]])
     assert.equal(parsePrice(text), v, text);
   for (const text of ['L40', 'L 40', 'L40, L50']) assert.equal(isOnlyCodes(text), true, text);
 });
@@ -96,9 +96,9 @@ const CODE_VECTORS = [
   ['m39', 39000],
   ['x40', 40000],
   ['a12', 12000],
-  ['sl40', null],
-  ['xl40', null],
-  ['size38', null],
+  ['sl40', 40000],
+  ['xl40', 40000],
+  ['size38', 38000],
   ['8h30', null],
   ['1m2', null],
   ['1500', 1500000],
@@ -133,6 +133,43 @@ test('chữ dính liền số là mã, "x2" sau giá là số lượng, 1500 là
   assert.equal(price.parsePriceInput('1500', 1000), 1500);
   assert.equal(price.parsePriceInput('9999', 1000), 9999);
   assert.equal(price.parsePriceInput('150', 1000), 150000);
+});
+
+// Bao nhiêu chữ dính liền số cũng là mã, trừ số 0 đứng đầu sau 2 chữ trở lên và tên được tag.
+// Android (LogicTest.kt) và iOS (PriceParserTests.swift) giữ đúng danh sách này.
+const MULTI_LETTER_VECTORS = [
+  ['cb200', 200000],
+  ['CB200', 200000],
+  ['chốt cb200', 200000],
+  ['cb200k', 200000],
+  ['xxl150', 150000],
+  ['Hc19', 19000],
+  ['chốt200', 200000],
+  ['chốt5', 5000],
+  ['ma5', 5000],
+  ['cb5', null],
+  ['mix2', null],
+  ['cb20 cái', null],
+  ['2kg50', null],
+  ['size 38', null],
+  ['sl:2', null],
+  ['Mh01', null],
+  ['VE01', null],
+  ['B03', 3000],
+  ['@maily3983', null],
+  ['@ngoc_anh95', null],
+  ['@m55 dài k c', null],
+  ['@30', 30000],
+  ['@@ÁNH1008❤️ 15k', 15000],
+];
+
+test('nhiều chữ dính liền số là mã ("cb200"), trừ "MH01" và tên được tag', () => {
+  for (const [text, price] of MULTI_LETTER_VECTORS) assert.equal(parsePrice(text), price, text);
+  for (const text of ['cb200', 'CB200', 'cb200 cb300', 'size38']) assert.equal(isOnlyCodes(text), true, text);
+  for (const text of ['Mh01', 'chốt200', '@maily3983', 'cb5']) assert.equal(isOnlyCodes(text), false, text);
+  const name = (text) => price.extractProductInfo(text, parsePrice(text)).productName;
+  assert.equal(name('chốt cb200'), 'Cb200');
+  assert.equal(name('chốt áo cb200'), 'Áo cb200');
 });
 
 test('BL-14a: ô sửa giá món đọc giá như ô Tạo đơn (nhân hệ số, nhận k, nhóm nghìn)', () => {
