@@ -143,6 +143,19 @@ struct TickCircle: View {
 
 private func fieldLabel(_ s: String) -> Text { T(s, 12, .semibold, Theme.muted) }
 
+/// Nút X tròn ở cuối ô nhập tiền: xoá nhanh để gõ số mới. `height` bằng chiều cao ô cho dễ bấm.
+private func clearButton(_ label: String, height: CGFloat, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Icon(name: .close, size: 12, weight: 2.6, color: Theme.muted)
+            .frame(width: 24, height: 24)
+            .background(Circle().fill(Theme.field))
+            .frame(width: 36, height: height)
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(label)
+}
+
 /// "1kg", "1,5kg"
 func weightText(_ g: Int) -> String {
     let kg = Double(g) / 1000
@@ -712,19 +725,11 @@ struct ShipReviewSheet: View {
                         }
                     // Xoá nhanh để gõ lại giá trị mới.
                     if !valueText.isEmpty {
-                        Button {
+                        clearButton("Xoá giá trị đơn hàng", height: 44) {
                             valueText = ""
                             valueEdited = true
                             valueFocused = true
-                        } label: {
-                            Icon(name: .close, size: 12, weight: 2.6, color: Theme.muted)
-                                .frame(width: 24, height: 24)
-                                .background(Circle().fill(Theme.field))
-                                .frame(width: 36, height: 44)
-                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Xoá giá trị đơn hàng")
                     }
                 }
                 .padding(.leading, 14)
@@ -753,19 +758,30 @@ struct ShipReviewSheet: View {
                         Button { resetCod() } label: { T("Tự tính", 12, .bold, Theme.accent) }.buttonStyle(.plain)
                     }
                 }
-                TextField("", text: $codText)
-                    .font(.bv(20, .heavy))
-                    .foregroundColor(Theme.ink)
-                    .keyboardType(.numberPad)
-                    .focused($codFocused)
-                    .onChange(of: codText) { v in
-                        let shown = moneyInput(v)
-                        if shown != v { codText = shown; return }
-                        if codFocused { codEdited = true }
+                HStack(spacing: 8) {
+                    TextField("", text: $codText)
+                        .font(.bv(20, .heavy))
+                        .foregroundColor(Theme.ink)
+                        .keyboardType(.numberPad)
+                        .focused($codFocused)
+                        .onChange(of: codText) { v in
+                            let shown = moneyInput(v)
+                            if shown != v { codText = shown; return }
+                            if codFocused { codEdited = true }
+                        }
+                    // Xoá nhanh để gõ lại số thu hộ mới.
+                    if !codText.isEmpty {
+                        clearButton("Xoá số thu hộ", height: 50) {
+                            codText = ""
+                            codEdited = true
+                            codFocused = true
+                        }
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 50)
-                    .cardStyle(12, fill: Theme.peachSoft, border: Theme.peachLine)
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, codText.isEmpty ? 14 : 4)
+                .frame(height: 50)
+                .cardStyle(12, fill: Theme.peachSoft, border: Theme.peachLine)
             }
             VStack(alignment: .leading, spacing: 6) {
                 fieldLabel("Người trả cước")
