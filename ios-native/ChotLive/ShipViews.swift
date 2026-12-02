@@ -1554,6 +1554,8 @@ struct VtpExportSheet: View {
     @State private var expanded: Set<String> = []
     /// Cước đã hỏi, nhớ chung cả app (mở lại tab không hỏi lại từ đầu).
     @ObservedObject private var quoteCache = VtpQuoteCache.shared
+    /// Cước theo giá ưu đãi của tài khoản (hỏi bằng phiên web phần 2), ưu tiên hơn giá thường của máy chủ.
+    @ObservedObject private var webFees = VtpWebFeeCache.shared
     /// Nháp đang mở để soát chi tiết (mã khách); nil là đang ở danh sách nháp.
     @State private var detailId: String?
     /// Đang xoá nháp trên Viettel Post (một khách hoặc nhiều khách).
@@ -1607,15 +1609,15 @@ struct VtpExportSheet: View {
     /// Đơn ở Chờ gửi là nháp sẵn. Viettel Post hiểu địa chỉ sang phường/tỉnh khác thì nháp đó chưa cho tạo.
     private func makeAllGroups() -> [Vtp.Group] {
         rawGroups.map { g in
-            guard api, let q = quote(g) else { return g }
+            let q = api ? quote(g) : nil
             var out = g
             // Đã có cước thật: đơn thu hộ thấp hơn cước đó chuyển người gửi trả và cộng đúng cước đó vào thu hộ.
-            if q.ok, q.fee > 0 {
+            if let f = fee(g) {
                 out.baseSummary = g.summary
                 out.summary = Vtp.summarize(Vtp.lines(g.orders), address: g.customer.address,
-                                            nickname: g.customer.nickname, realFee: q.fee)
+                                            nickname: g.customer.nickname, realFee: f)
             }
-            if q.addrOk == false {
+            if let q, q.addrOk == false {
                 out.summary.problems.append("Viettel Post hiểu \"\(q.parsed)\", khác địa chỉ trong app")
             }
             return out
@@ -1686,9 +1688,43 @@ struct VtpExportSheet: View {
     }
 
     private var quoteKey: String {
-        guard api, let senderId = client.vtp?.sender?.id else { return "" }
-        return ([client.currentAccountKey, senderId] + rawGroups.filter { !$0.isBad }
+        let senderId = api ? (client.vtp?.sender?.id ?? "") : ""
+        let web = priceClient.map { "\($0.accountId)|\($0.selectedKho?.id ?? "")" } ?? ""
+        guard !senderId.isEmpty || !web.isEmpty else { return "" }
+        return ([client.currentAccountKey, senderId, web] + rawGroups.filter { !$0.isBad }
             .map { VtpQuote.signature($0, service: service) }.sorted()).joined(separator: ",")
+    }
+
+    /// Tài khoản Viettel Post (phần 2) dùng để hỏi cước theo giá ưu đãi riêng: phải trùng tài khoản phần 1 (nếu đã
+    /// kết nối), vì vận đơn tạo qua máy chủ tính tiền theo tài khoản phần 1. Chưa kết nối phần 1 thì dùng tài khoản
+    /// đang đẩy nháp. Không có thì dùng giá thường của máy chủ như cũ.
+    private var priceClient: VtpDraftClient? {
+        let c: VtpDraftClient?
+        if api {
+            c = vtpDrafts.matchingPartner(client.vtp?.phone)
+        } else {
+            let cur = vtpDrafts.current
+            c = cur.loggedIn && !cur.sessionExpired ? cur : nil
+        }
+        guard let c, c.selectedKho != nil else { return nil }
+        return c
+    }
+
+    private func webKey(_ g: Vtp.Group) -> String? {
+        guard let c = priceClient, let kho = c.selectedKho else { return nil }
+        return VtpWebFeeCache.key(account: c.accountId, kho: kho.id, signature: VtpQuote.signature(g, service: service))
+    }
+
+    /// Cước cộng vào thu hộ và hiện ra: giá theo tài khoản (web) nếu có, không thì giá máy chủ báo.
+    private func fee(_ g: Vtp.Group) -> Int? {
+        if let k = webKey(g), let f = webFees.fee(k), f > 0 { return f }
+        guard let q = quote(g), q.ok, q.fee > 0 else { return nil }
+        return q.fee
+    }
+
+    /// Cước đang hiện là giá theo tài khoản (có ưu đãi), không phải giá thường của máy chủ.
+    private func feeIsAccountPrice(_ g: Vtp.Group) -> Bool {
+        webKey(g).flatMap { webFees.fee($0) } != nil
     }
 
     private func cacheKey(_ g: Vtp.Group) -> String {
@@ -1698,13 +1734,21 @@ struct VtpExportSheet: View {
 
     /// Hỏi cước các khách đủ địa chỉ chưa có giá cho gói đang chọn, theo thứ tự danh sách.
     private func loadQuotes() {
-        guard api, client.vtp?.sender != nil else { return }
-        let need = rawGroups.filter { !$0.isBad }.map { (key: cacheKey($0), group: $0) }
-        quoteCache.fetch(need, service: service, client: client)
+        let ready = rawGroups.filter { !$0.isBad }
+        if api, client.vtp?.sender != nil {
+            quoteCache.fetch(ready.map { (key: cacheKey($0), group: $0) }, service: service, client: client)
+        }
+        // Giá theo tài khoản (ưu đãi riêng): hỏi thêm bằng phiên web trên máy này.
+        if let c = priceClient, let kho = c.selectedKho {
+            let need = ready.compactMap { g in webKey(g).map { (key: $0, group: g) } }
+            webFees.fetch(need, service: service, client: c, kho: kho)
+        }
     }
 
     private func quote(_ g: Vtp.Group) -> VtpQuote? { quoteCache.quote(cacheKey(g)) }
-    private func isQuoting(_ g: Vtp.Group) -> Bool { quoteCache.isQuoting(cacheKey(g)) }
+    private func isQuoting(_ g: Vtp.Group) -> Bool {
+        quoteCache.isQuoting(cacheKey(g)) || webKey(g).map { webFees.isQuoting($0) } == true
+    }
 
     /// Ô "Viettel Post hiểu": phường/tỉnh họ đọc ra từ dòng địa chỉ, hỏi trước khi tạo đơn.
     @ViewBuilder private func quoteLine(_ g: Vtp.Group) -> some View {
@@ -1727,8 +1771,8 @@ struct VtpExportSheet: View {
 
     private func feeText(_ g: Vtp.Group) -> String {
         if isQuoting(g) { return "Đang tính cước…" }
-        guard let q = quote(g), q.ok else { return "Cước chưa tính" }
-        return "Cước dự tính \(money(q.fee))"
+        guard let f = fee(g) else { return "Cước chưa tính" }
+        return "Cước dự tính \(money(f))"
     }
 
     // MARK: Soát một nháp
@@ -1760,7 +1804,7 @@ struct VtpExportSheet: View {
         let busy = isQuoting(g)
         let parsed = q?.parsed ?? ""
         let mismatch = q?.addrOk == false
-        let feeOk = q?.ok == true
+        let feeValue = fee(g)
         // Soát từ tab Chờ gửi (nằm trong tab hoặc bảng trượt lên): có khung nháp VTP và nút như thanh dưới của tab.
         let inTab = embedded || asSheet
         return VStack(spacing: 0) {
@@ -1844,9 +1888,11 @@ struct VtpExportSheet: View {
                     detailBox("CƯỚC DỰ TÍNH · \(service)") {
                         if busy {
                             T("Đang tính cước…", 13, .medium, Theme.muted)
-                        } else if feeOk {
-                            kv("Tổng cước", money(q?.fee ?? 0), strong: true)
-                            T("Chưa tạo đơn. Cước thật do Viettel Post chốt khi nhận hàng.", 12, .medium, Theme.muted)
+                        } else if let feeValue {
+                            kv("Tổng cước", money(feeValue), strong: true)
+                            T(feeIsAccountPrice(g)
+                                ? "Giá theo tài khoản Viettel Post của bạn (đã gồm ưu đãi). Chưa tạo đơn; cước thật do Viettel Post chốt khi nhận hàng."
+                                : "Chưa tạo đơn. Cước thật do Viettel Post chốt khi nhận hàng.", 12, .medium, Theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
                             T(q?.error ?? "Cước chưa tính", 13, .semibold, q == nil ? Theme.muted : Theme.red)
@@ -2270,7 +2316,7 @@ struct VtpExportSheet: View {
         let picked = list.filter { pick.contains($0.id) }
         let total = picked.reduce(0) { $0 + $1.summary.cod }
         let busy = api && picked.contains { isQuoting($0) }
-        let feeTotal = picked.reduce(0) { $0 + (quote($1).flatMap { $0.ok ? $0.fee : nil } ?? 0) }
+        let feeTotal = picked.reduce(0) { $0 + (fee($1) ?? 0) }
         // Trong tab Chờ gửi: chân gọn hơn (không nhãn "Dịch vụ", nút thấp hơn) để danh sách khách có thêm chỗ.
         let compact = embedded
         let btnH: CGFloat = compact ? 42 : 52
@@ -2648,8 +2694,7 @@ struct VtpExportSheet: View {
         }
         sending = true
         let quoteFees: [String: Int] = Dictionary(uniqueKeysWithValues: chosen.map { g in
-            let f = quote(g).flatMap { $0.ok ? $0.fee : nil } ?? 0
-            return (g.id, f)
+            return (g.id, fee(g) ?? 0)
         })
         Task { @MainActor in
             await client.vtpFlush(store)

@@ -93,6 +93,62 @@ enum VtpDraftBody {
         return b
     }
 
+    // MARK: - Cước theo giá của tài khoản (trang web Viettel Post)
+
+    /// Hỏi cước như ô "Tổng cước" trên trang tạo đơn viettelpost.vn (getPriceWithExchangeWeightForWeb): đúng kho,
+    /// đúng mã tỉnh/quận/phường người nhận, nên ra giá ưu đãi riêng của tài khoản. API đối tác (máy chủ) chỉ báo
+    /// giá thường, cao hơn với tài khoản đã đăng ký ưu đãi.
+    /// `type`: 12 (giao hàng trong nước, như nháp) hoặc 1 (kiểu cũ của trang web).
+    static func priceBody(_ g: Vtp.Group, kho: VtpDraftKho, place: VtpDraftPlace, service: String,
+                          type: Int = 12) -> [String: Any] {
+        // Bản tạm tính: cùng số thu hộ đã dùng để hỏi cước, không đổi khi cước thật được áp vào.
+        let s = g.baseSummary ?? g.summary
+        let (len, wid, hei) = s.size ?? (0, 0, 0)
+        var b: [String: Any] = [:]
+        b["SENDER_PROVINCE"] = kho.province
+        b["SENDER_DISTRICT"] = kho.district
+        b["SENDER_WARD"] = kho.ward
+        b["SENDER_PHONE"] = kho.phone
+        b["RECEIVER_PROVINCE"] = place.province
+        b["RECEIVER_DISTRICT"] = place.district
+        b["RECEIVER_WARD"] = place.ward
+        b["RECEIVER_PHONE"] = s.phone
+        b["PRODUCT_TYPE"] = "HH"
+        b["PRODUCT_WEIGHT"] = max(1, s.weightG)
+        b["PRODUCT_PRICE"] = s.goods
+        b["MONEY_COLLECTION"] = s.cod
+        b["TYPE"] = type
+        b["IS_BUUCUC"] = false
+        b["CUSTOMER_CODE"] = NSNull()
+        b["ORDER_SERVICE"] = service.isEmpty ? Vtp.defaultService : service
+        b["ORDER_SERVICE_ADD"] = s.extras.joined(separator: ",")
+        if !s.special.isEmpty { b["ORDER_TYPE_ADD"] = s.special.joined(separator: ",") }
+        b["PRODUCT_LENGTH"] = len
+        b["PRODUCT_WIDTH"] = wid
+        b["PRODUCT_HEIGHT"] = hei
+        return b
+    }
+
+    /// Đọc câu trả lời giá: danh sách { SERVICE_CODE, PRICE }, dòng "ALL" là tổng cước (đã gồm VAT, phụ phí).
+    /// Trả .success(tổng cước) hoặc .failure(lời Viettel Post báo).
+    static func parsePrice(_ json: Any?) -> Result<Int, VtpDraftError> {
+        let d = VtpJ.dict(json)
+        let list = (json as? [[String: Any]]) ?? (d?["data"] as? [[String: Any]])
+        if let list, let all = list.first(where: { VtpJ.str($0["SERVICE_CODE"]) == "ALL" }),
+           let fee = moneyValue(all["PRICE"]), fee > 0 {
+            return .success(fee)
+        }
+        return .failure(.server(VtpJ.str(d?["message"]) ?? "Viettel Post không báo cước"))
+    }
+
+    /// Tiền Viettel Post trả về: số, hoặc chuỗi đã định dạng ("36.301", "36,301 đ").
+    static func moneyValue(_ v: Any?) -> Int? {
+        if let n = v as? NSNumber { return VtpJ.int(n) }
+        guard let s = v as? String else { return nil }
+        let digits = s.filter(\.isNumber)
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
     /// Viettel Post giới hạn 150 BYTE: cắt theo byte, không cắt giữa ký tự.
     static func clip(_ s: String, _ max: Int = 150) -> String {
         var out = ""
@@ -111,7 +167,7 @@ enum VtpDraftBody {
     /// Băm những gì quyết định nội dung nháp: người nhận, địa chỉ, tiền, ai trả cước, cân nặng, kích thước,
     /// dịch vụ, dịch vụ cộng thêm, tính chất hàng, ghi chú, tên hàng và danh sách đơn. Đổi một trong số đó là nháp trên Viettel Post đã cũ.
     static func hash(_ g: Vtp.Group, service: String) -> String {
-        // Bản tạm tính (chưa áp cước thật): cước Viettel Post báo về sau không làm nháp vừa đẩy bị coi là cũ.
+        // Bản tạm tính (chưa áp cước thật) cho các phần chung; thu hộ thật thêm riêng ở dưới khi có cộng cước.
         let s = g.baseSummary ?? g.summary
         let size = s.size.map { "\($0.0)x\($0.1)x\($0.2)" } ?? ""
         var parts: [String] = [
@@ -125,6 +181,10 @@ enum VtpDraftBody {
         if !s.extras.isEmpty { parts.append("+" + s.extras.joined(separator: ",")) }
         // Tính chất hàng hóa đặc biệt: tương tự, chỉ khi có mã.
         if !s.special.isEmpty { parts.append("#" + s.special.joined(separator: ",")) }
+        // Thu hộ đã cộng cước thật (giá theo tài khoản, hoặc giá máy chủ khi chưa có): nháp phải mang đúng số này.
+        // Cước đổi (vd. từ giá thường sang giá ưu đãi) thì nháp cũ thành cũ, cần đẩy lại. Chỉ đưa vào khi khác
+        // bản tạm tính, nên nháp không cộng cước vẫn khớp như trước.
+        if g.summary.cod != s.cod { parts.append("=" + String(g.summary.cod)) }
         let digest = SHA256.hash(data: Data(parts.joined(separator: "|").utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }

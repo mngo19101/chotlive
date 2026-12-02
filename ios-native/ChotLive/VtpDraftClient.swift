@@ -587,6 +587,25 @@ final class VtpDraftClient: ObservableObject {
                              confidence: VtpJ.double(j["confidence"]) ?? 0)
     }
 
+    /// Tổng cước theo giá của tài khoản này (có ưu đãi riêng), hỏi như trang tạo đơn viettelpost.vn.
+    /// Không tạo gì trên Viettel Post. Kiểu đơn 12 bị từ chối thì thử lại kiểu 1 của trang cũ.
+    func webPrice(_ g: Vtp.Group, kho: VtpDraftKho, place: VtpDraftPlace, service: String) async throws -> Int {
+        var failure = VtpDraftError.server("Viettel Post không báo cước")
+        for type in [12, 1] {
+            let body = VtpDraftBody.priceBody(g, kho: kho, place: place, service: service, type: type)
+            let r = try await authed("/api/tmdt/getPriceWithExchangeWeightForWeb") { body }
+            switch VtpDraftBody.parsePrice(r.json) {
+            case .success(let fee):
+                note("Cước theo tài khoản: \(fee)đ", "", ok: true)
+                return fee
+            case .failure(let e):
+                failure = e
+            }
+        }
+        note("Cước theo tài khoản", failure.localizedDescription, ok: false)
+        throw failure
+    }
+
     /// Lưu một đơn nháp; trả mã nháp (ORDER_NUMBER) Viettel Post cấp.
     func insertDraft(_ body: [String: Any]) async throws -> String {
         var b = body

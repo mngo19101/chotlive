@@ -72,6 +72,62 @@ final class VtpDraftBodyTests: XCTestCase {
         XCTAssertEqual(b["ORDER_PAYMENT"] as? Int, 1)
     }
 
+    // MARK: Cước theo giá của tài khoản (web Viettel Post)
+
+    /// Shop nhập COD 0đ: app cộng cước vào thu hộ. Cước phải là giá theo tài khoản (ưu đãi), như nháp trên Viettel Post.
+    func testAccountPriceGoesIntoCodAndPriceBodyKeepsBaseCod() {
+        let base = group([order("a", price: 100_000, ship: ShipInfo(state: "ready", pay: "cod", codOverride: 0))])
+        XCTAssertEqual(base.summary.cod, 17_000, "chưa có cước thật: tạm tính 17.000đ")
+        var g = base
+        g.baseSummary = base.summary
+        g.summary = Vtp.summarize(Vtp.lines(base.orders), address: base.customer.address,
+                                  nickname: base.customer.nickname, realFee: 16_000)
+        XCTAssertEqual(g.summary.cod, 16_000, "COD 0đ + cước ưu đãi 16.000đ")
+        XCTAssertTrue(g.summary.senderPays)
+        XCTAssertEqual(VtpDraftBody.make(g, kho: kho, place: place, service: "VSL9")["MONEY_COLLECTION"] as? Int, 16_000)
+
+        let p = VtpDraftBody.priceBody(g, kho: kho, place: place, service: "VSL9")
+        XCTAssertEqual(p["MONEY_COLLECTION"] as? Int, 17_000, "hỏi cước với số tạm tính, không đổi khi cước về")
+        XCTAssertEqual(p["SENDER_PROVINCE"] as? Int, 1)
+        XCTAssertEqual(p["SENDER_DISTRICT"] as? Int, 2)
+        XCTAssertEqual(p["SENDER_WARD"] as? Int, 3)
+        XCTAssertEqual(p["RECEIVER_PROVINCE"] as? Int, 10)
+        XCTAssertEqual(p["RECEIVER_DISTRICT"] as? Int, 20)
+        XCTAssertEqual(p["RECEIVER_WARD"] as? Int, 30)
+        XCTAssertEqual(p["ORDER_SERVICE"] as? String, "VSL9")
+        XCTAssertEqual(p["PRODUCT_TYPE"] as? String, "HH")
+        XCTAssertEqual(p["TYPE"] as? Int, 12)
+        XCTAssertNil(p["ORDER_TYPE_ADD"])
+        XCTAssertNotNil(try? JSONSerialization.data(withJSONObject: p))
+
+        // Nháp đẩy với cước giá thường (36.301đ) thành cũ khi có giá ưu đãi (16.000đ): phải đẩy lại.
+        var old = base
+        old.baseSummary = base.summary
+        old.summary = Vtp.summarize(Vtp.lines(base.orders), address: base.customer.address,
+                                    nickname: base.customer.nickname, realFee: 36_301)
+        XCTAssertNotEqual(VtpDraftBody.hash(old, service: "VSL9"), VtpDraftBody.hash(g, service: "VSL9"))
+        // Đơn không cộng cước: chữ ký như cũ dù đã có cước thật.
+        let big = group([order("b", price: 300_000, ship: ShipInfo(state: "ready", pay: "cod"))])
+        var bigReal = big
+        bigReal.baseSummary = big.summary
+        bigReal.summary = Vtp.summarize(Vtp.lines(big.orders), address: big.customer.address,
+                                        nickname: big.customer.nickname, realFee: 16_000)
+        XCTAssertEqual(VtpDraftBody.hash(bigReal, service: "VSL9"), VtpDraftBody.hash(big, service: "VSL9"))
+    }
+
+    func testParsePriceReadsAllRow() {
+        let list: [[String: Any]] = [["SERVICE_CODE": "VSL9", "PRICE": 13_500], ["SERVICE_CODE": "VAT", "PRICE": 1_200],
+                                     ["SERVICE_CODE": "ALL", "PRICE": 16_038]]
+        XCTAssertEqual(try? VtpDraftBody.parsePrice(list).get(), 16_038)
+        XCTAssertEqual(try? VtpDraftBody.parsePrice(["error": false, "data": list]).get(), 16_038)
+        XCTAssertEqual(try? VtpDraftBody.parsePrice([["SERVICE_CODE": "ALL", "PRICE": "36.301"]]).get(), 36_301)
+        guard case .failure(let e) = VtpDraftBody.parsePrice(["error": true, "message": "Không hỗ trợ tuyến"]) else {
+            return XCTFail("lỗi phải trả failure")
+        }
+        XCTAssertEqual(e.localizedDescription, "Không hỗ trợ tuyến")
+        if case .success = VtpDraftBody.parsePrice([["SERVICE_CODE": "ALL", "PRICE": 0]]) { XCTFail("cước 0đ không dùng được") }
+    }
+
     func testClipCountsBytesNotCharacters() {
         let s = String(repeating: "ạ", count: 100)   // 3 byte mỗi chữ
         let c = VtpDraftBody.clip(s)

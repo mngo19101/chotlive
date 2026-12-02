@@ -225,6 +225,85 @@ final class VtpQuoteCache: ObservableObject {
     }
 }
 
+/// Cước theo giá riêng của tài khoản Viettel Post (có ưu đãi), hỏi bằng phiên web trên máy này
+/// (`VtpDraftClient.webPrice`). API đối tác qua máy chủ chỉ báo giá thường, nên khi có giá này thì app cộng
+/// giá này vào thu hộ, khớp với cước Viettel Post tính cho nháp và vận đơn.
+final class VtpWebFeeCache: ObservableObject {
+    static let shared = VtpWebFeeCache()
+
+    private struct Entry: Codable {
+        var fee: Int
+        var at: Double
+    }
+
+    private static let diskKey = "vtpWebFeeCache.v1"
+    /// Lỗi chỉ nhớ 90 giây rồi hỏi lại.
+    private static let errorLife: TimeInterval = 90
+
+    @Published private var entries: [String: Entry] = [:]
+    @Published private var errors: [String: (message: String, at: Double)] = [:]
+    @Published private(set) var quoting: Set<String> = []
+
+    init() {
+        guard let data = UserDefaults.standard.data(forKey: Self.diskKey),
+              let saved = try? JSONDecoder().decode([String: Entry].self, from: data) else { return }
+        let now = Date().timeIntervalSince1970
+        entries = saved.filter { now - $0.value.at < VtpQuoteCache.okLife }
+    }
+
+    /// Khoá: tài khoản đẩy nháp + kho lấy hàng + chữ ký nháp (cùng chữ ký với cước máy chủ).
+    static func key(account: String, kho: String, signature: String) -> String { "web|\(account)|\(kho)|\(signature)" }
+
+    func fee(_ key: String) -> Int? {
+        guard let e = entries[key], Date().timeIntervalSince1970 - e.at < VtpQuoteCache.okLife else { return nil }
+        return e.fee
+    }
+
+    func error(_ key: String) -> String? {
+        guard let e = errors[key], Date().timeIntervalSince1970 - e.at < Self.errorLife else { return nil }
+        return e.message
+    }
+
+    func isQuoting(_ key: String) -> Bool { quoting.contains(key) }
+
+    /// Hỏi lần lượt từng khách chưa có giá (giãn cách nhỏ, Viettel Post chặn nếu gửi dồn dập).
+    func fetch(_ need: [(key: String, group: Vtp.Group)], service: String, client: VtpDraftClient, kho: VtpDraftKho) {
+        let todo = need.filter { fee($0.key) == nil && error($0.key) == nil && !quoting.contains($0.key) }
+        guard !todo.isEmpty else { return }
+        quoting.formUnion(todo.map(\.key))
+        Task { @MainActor in
+            var stop = false
+            for (i, item) in todo.enumerated() {
+                defer { quoting.remove(item.key) }
+                if stop { continue }
+                if i > 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
+                do {
+                    let place = try await client.locate(VtpDraftBody.addressLine(item.group))
+                    let fee = try await client.webPrice(item.group, kho: kho, place: place, service: service)
+                    entries[item.key] = Entry(fee: fee, at: Date().timeIntervalSince1970)
+                    errors[item.key] = nil
+                } catch let e as VtpDraftError {
+                    errors[item.key] = (e.localizedDescription, Date().timeIntervalSince1970)
+                    // Hết phiên / bị chặn: các khách sau cũng hỏng, thôi hỏi (dùng tạm giá máy chủ).
+                    switch e {
+                    case .blocked, .sessionExpired, .notLoggedIn: stop = true
+                    default: break
+                    }
+                } catch {
+                    errors[item.key] = (error.localizedDescription, Date().timeIntervalSince1970)
+                }
+            }
+            save()
+        }
+    }
+
+    private func save() {
+        let now = Date().timeIntervalSince1970
+        let keep = entries.filter { now - $0.value.at < VtpQuoteCache.okLife }
+        if let data = try? JSONEncoder().encode(keep) { UserDefaults.standard.set(data, forKey: Self.diskKey) }
+    }
+}
+
 /// Trạng thái vận đơn Viettel Post trên một đơn, dùng chung cho thẻ đơn, chi tiết đơn và tab Đang giao.
 enum VtpTrack {
     /// Khổ tem in: A6 (mặc định, giống web), A5, giấy nhiệt 100mm.
