@@ -331,6 +331,8 @@ struct Order: Identifiable {
     var id: String { customer.id + "|" + key }
     var total: Int { items.reduce(0) { $0 + $1.lineTotal } }
     var productCount: Int { items.reduce(0) { $0 + max($1.qty, 1) } }
+    /// Số món chưa có giá (0 ₫): đơn báo đỏ, tổng tiền chưa đủ.
+    var unpricedCount: Int { items.filter { $0.price <= 0 }.count }
     var lastTs: Date { items.map(\.ts).max() ?? .distantPast }
     var firstTs: Date { items.map(\.ts).min() ?? .distantPast }
     var isPrinted: Bool { !items.isEmpty && items.allSatisfy(\.printed) }

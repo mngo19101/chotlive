@@ -681,7 +681,8 @@ struct CustomersView: View {
     }
 
     private func row(_ c: Customer) -> some View {
-        HStack(spacing: 12) {
+        let unpriced = c.items.filter { $0.price <= 0 }.count
+        return HStack(spacing: 12) {
             Avatar(text: c.initials, seed: c.id)
             // Hai dòng tách riêng: dòng @tài khoản được chạy dài xuống dưới cột tiền như trong mẫu.
             VStack(spacing: 4) {
@@ -696,7 +697,18 @@ struct CustomersView: View {
                     T(money(c.total), 14, .heavy).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 6) {
-                    T("@\(c.uniqueId) · \(relativeDay(c.lastTs))", 12, .medium, Theme.muted).lineLimit(1)
+                    // Khách có món chưa có giá: nhắc đỏ thay cho @tài khoản · ngày mua.
+                    if unpriced > 0 {
+                        HStack(spacing: 4) {
+                            Icon(name: .tag, size: 12, weight: 2.3, color: Theme.red)
+                            T("\(unpriced) món chưa có giá", 11.5, .bold, Theme.red).lineLimit(1)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Theme.redSoft))
+                    } else {
+                        T("@\(c.uniqueId) · \(relativeDay(c.lastTs))", 12, .medium, Theme.muted).lineLimit(1)
+                    }
                     Spacer(minLength: 0)
                     T("\(store.orders(of: c).count) đơn", 12, .medium, Theme.muted).lineLimit(1).fixedSize()
                 }
@@ -705,6 +717,12 @@ struct CustomersView: View {
         .padding(.horizontal, 15)
         .frame(height: 69)
         .cardStyle(18)
+        // Viền đỏ dày như thẻ bình luận chưa có giá trên live.
+        .overlay {
+            if unpriced > 0 {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.red, lineWidth: 2)
+            }
+        }
         .contentShape(Rectangle())
     }
 }
@@ -998,6 +1016,10 @@ struct CustomerDetailView: View {
         if picked.contains(where: { ($0.ship?.draftCode ?? "").isEmpty == false }) {
             message += "\nNháp Viettel Post của khách sẽ cần đẩy lại theo đơn mới."
         }
+        let missing = picked.reduce(0) { $0 + $1.unpricedCount }
+        if missing > 0 {
+            message += "\nCòn \(missing) món chưa có giá, tổng tiền chưa đủ."
+        }
         let title = byDay.count >= 2 ? "Gộp \(byDay.count) ngày thành 1 đơn?" : "Gộp \(picked.count) đơn thành 1 đơn?"
         let store = self.store, ui = self.ui
         ui.confirm = ConfirmItem(title: title, message: message, action: "Gộp", destructive: false) {
@@ -1038,14 +1060,25 @@ struct CustomerDetailView: View {
                 T("\(orders.count) đơn · \(dayCount) ngày", 12, .medium, Theme.muted)
             }
             .padding(.bottom, 5)
+            let unpricedOrders = orders.filter { $0.unpricedCount > 0 }.count
+            if unpricedOrders > 0 {
+                HStack(spacing: 6) {
+                    Icon(name: .tag, size: 14, weight: 2.3, color: Theme.red)
+                    T("\(unpricedOrders) đơn có món chưa có giá", 12.5, .bold, Theme.red).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.redSoft))
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+            }
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, g in
                 if index > 0 { HairLine() }
                 dayHeader(g)
                 if openDays.contains(g.id) {
                     VStack(spacing: 8) {
-                        ForEach(g.orders) { o in
-                            Button { ui.push(.order(o.id)) } label: { orderBox(o) }.buttonStyle(.plain)
-                        }
+                        ForEach(g.orders) { o in orderBox(o) }
                         if g.merged, let o = g.orders.first, Store.canRegroup(o) {
                             HStack {
                                 Spacer()
@@ -1077,6 +1110,7 @@ struct CustomerDetailView: View {
         let picked = canPick && pickedDays.contains(g.id)
         let products = g.orders.reduce(0) { $0 + $1.productCount }
         let today = g.days.contains { Clock.isToday($0) }
+        let unpriced = g.orders.contains { $0.unpricedCount > 0 }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Button {
@@ -1115,7 +1149,7 @@ struct CustomerDetailView: View {
                         Badge(text: g.merged ? "\(products) sp" : "\(g.orders.count) đơn · \(products) sp",
                               color: Theme.accentDeep, fill: Theme.peachSoft)
                             .fixedSize()
-                        T(money(g.total), 14, .heavy).lineLimit(1).fixedSize()
+                        T(money(g.total), 14, .heavy, unpriced ? Theme.red : Theme.ink).lineLimit(1).fixedSize()
                     }
                     .padding(.vertical, 11)
                     .contentShape(Rectangle())
@@ -1131,6 +1165,16 @@ struct CustomerDetailView: View {
                 .padding(.top, -6)
                 .padding(.bottom, 8)
             }
+            // Có đơn chưa có giá: tiền của dòng chưa đủ.
+            if unpriced {
+                HStack(spacing: 5) {
+                    Icon(name: .tag, size: 12, weight: 2.3, color: Theme.red)
+                    T("Đơn chưa có giá · tổng chưa đủ", 11.5, .bold, Theme.red).lineLimit(1)
+                }
+                .padding(.leading, 32)
+                .padding(.top, -6)
+                .padding(.bottom, 8)
+            }
             // Đang chọn gộp: nói rõ vì sao dòng này không tick được.
             if !canPick && !pickedDays.isEmpty {
                 T("Đã gửi đi, không gộp được", 11.5, .bold, Theme.gomInk)
@@ -1139,10 +1183,92 @@ struct CustomerDetailView: View {
                     .padding(.bottom, 8)
             }
         }
+        // Vạch đỏ sát mép thẻ để lướt là thấy ngày nào có đơn chưa có giá.
+        .overlay(alignment: .leading) {
+            if unpriced {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Theme.red)
+                    .frame(width: 4)
+                    .padding(.vertical, 8)
+                    .offset(x: -17)
+            }
+        }
     }
 
-    /// Một đơn: phiên, giờ, trạng thái và các món. Đơn có món từ nhiều ngày (đã gộp) thì chia mục theo ngày mua.
+    /// Một đơn: ấn vào mở chi tiết đơn. Đơn có món chưa có giá: viền đỏ, dưới có Xoá món / Nhập giá
+    /// (nút nằm ngoài vùng ấn mở đơn để ấn riêng được).
     private func orderBox(_ o: Order) -> some View {
+        let unpriced = o.unpricedCount
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { ui.push(.order(o.id)) } label: { orderContent(o).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+            if unpriced > 0 { noPriceBar(o, count: unpriced) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .cardStyle(14, fill: Theme.field)
+        .overlay {
+            if unpriced > 0 {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.red, lineWidth: 2)
+            }
+        }
+        .padding(.leading, 24)
+    }
+
+    /// "Chưa có giá   Xoá món  Nhập giá" dưới đơn báo đỏ, giống dòng món chưa có giá ở chi tiết đơn.
+    private func noPriceBar(_ o: Order, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Icon(name: .tag, size: 13, weight: 2.3, color: Theme.red)
+            T(count > 1 ? "\(count) món chưa có giá" : "Chưa có giá", 12, .bold, Theme.red)
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Spacer(minLength: 6)
+            // Nhiều món thiếu giá thì xoá từng món trong Sửa hàng & tiền, ở đây chỉ xoá khi có một món.
+            if count == 1, let it = o.items.first(where: { $0.price <= 0 }) {
+                Button { removeItem(it, of: o) } label: {
+                    T("Xoá món", 12.5, .bold, Theme.muted)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.card))
+                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            Button { ui.push(.orderEdit(o.id)) } label: {
+                T("Nhập giá", 12.5, .bold, Theme.red)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Theme.redSoft))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 8)
+        .overlay(alignment: .top) {
+            DashLine().stroke(Theme.red.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 3])).frame(height: 1)
+        }
+        .padding(.top, 8)
+    }
+
+    /// Bỏ món chưa có giá khỏi đơn (vào Thùng rác), như nút "Xoá món" ở chi tiết đơn.
+    private func removeItem(_ it: OrderItem, of o: Order) {
+        if let code = VtpTrack.code(o), o.status != .delivered {
+            ui.notify("Đơn đang có vận đơn \(VtpTrack.pretty(code)), tiền thu hộ đã gửi Viettel Post. Huỷ vận đơn trước rồi mới bỏ món.")
+            return
+        }
+        let last = o.items.count <= 1
+        let store = self.store
+        ui.confirm = ConfirmItem(title: "Bỏ món “\(it.productLabel)” khỏi đơn?",
+                                 message: (last ? "Đây là món duy nhất của đơn nên đơn cũng bị xoá."
+                                    : "Chỉ bỏ món này. \(o.items.count - 1) món còn lại của đơn giữ nguyên.")
+                                    + " Lỡ tay thì khôi phục ở Tôi › Thùng rác.",
+                                 action: "Bỏ món") {
+            store.deleteItem(customerId: o.customer.id, itemId: it.id)
+        }
+    }
+
+    /// Phiên, giờ, trạng thái và các món. Đơn có món từ nhiều ngày (đã gộp) thì chia mục theo ngày mua.
+    private func orderContent(_ o: Order) -> some View {
         let byDay = itemsByDay([o])
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -1186,19 +1312,16 @@ struct CustomerDetailView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .cardStyle(14, fill: Theme.field)
-        .padding(.leading, 24)
-        .contentShape(Rectangle())
     }
 
+    /// Món chưa có giá chữ đỏ.
     private func itemLine(_ it: OrderItem) -> some View {
-        HStack(spacing: 6) {
-            T(it.productLabel, 13, .semibold).lineLimit(1)
-            T("× \(max(it.qty, 1))", 12, .medium, Theme.muted).fixedSize()
+        let missing = it.price <= 0
+        return HStack(spacing: 6) {
+            T(it.productLabel, 13, .semibold, missing ? Theme.red : Theme.ink).lineLimit(1)
+            T("× \(max(it.qty, 1))", 12, .medium, missing ? Theme.red.opacity(0.8) : Theme.muted).fixedSize()
             Spacer(minLength: 4)
-            T(money(it.lineTotal), 13, .semibold).lineLimit(1).fixedSize()
+            T(money(it.lineTotal), 13, .semibold, missing ? Theme.red : Theme.ink).lineLimit(1).fixedSize()
         }
     }
 

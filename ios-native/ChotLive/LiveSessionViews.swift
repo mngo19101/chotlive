@@ -909,7 +909,7 @@ struct CommentRow: View {
 }
 
 /// Đường ngang một nét (dùng cho gạch đứt).
-private struct DashLine: Shape {
+struct DashLine: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: 0, y: rect.midY))
