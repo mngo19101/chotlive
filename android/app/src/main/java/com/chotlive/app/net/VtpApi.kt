@@ -5,7 +5,10 @@ import com.chotlive.app.data.asObj
 import com.chotlive.app.data.bool
 import com.chotlive.app.data.num
 import com.chotlive.app.data.obj
+import com.chotlive.app.model.VtpEvent
+import com.chotlive.app.model.VtpExtras
 import com.chotlive.app.model.VtpQuote
+import com.chotlive.app.model.VtpSpecial
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -81,6 +84,8 @@ private fun quoteFrom(d: JsonObject): VtpQuote {
 // MARK: - Gọi máy chủ ChốtLive
 
 val LiveClient.vtpConnected: Boolean get() = vtp?.connected == true
+/** Phần 1 đã chạy thật: đã kết nối và Viettel Post đã gửi tin trạng thái về ít nhất một lần. */
+val LiveClient.vtpRunning: Boolean get() = vtpConnected && vtp?.lastHookAt != null
 
 private fun errorText(r: Pair<Int, JsonObject>?, fallback: String): String {
     r ?: return "Không kết nối được máy chủ ChốtLive. Kiểm tra mạng rồi thử lại."
@@ -201,3 +206,62 @@ suspend fun LiveClient.vtpAdoptDraft(service: String, groups: List<JsonObject>) 
 /** Nhờ máy chủ duyệt nháp qua API đối tác (UpdateOrder TYPE 1) khi máy này không có phiên phần 2 phù hợp. */
 suspend fun LiveClient.vtpApproveDraft(service: String, groups: List<JsonObject>) =
     vtpDraftServerCall("/api/vtp/approve-draft", service, groups, 30L + groups.size * 10, "Không duyệt được nháp")
+
+/**
+ * Bảng dịch vụ cộng thêm: giá từng dịch vụ (đã gồm VAT) cho đúng đơn đang duyệt và gói đang chọn.
+ * Giá null: gói này Viettel Post không nhận dịch vụ đó. Chưa tạo đơn nào.
+ */
+suspend fun LiveClient.vtpExtraPrices(service: String, group: JsonObject): Pair<String?, Map<String, Int?>> {
+    val r = apiCall("/api/vtp/extras", "POST", buildJsonObject { put("service", service); put("group", group) }, 40)
+    if (r == null || r.first != 200) return errorText(r, "Không hỏi được giá dịch vụ") to emptyMap()
+    val raw = r.second.obj("prices") ?: JsonObject(emptyMap())
+    val out = HashMap<String, Int?>()
+    for (code in VtpExtras.all.map { it.code } + VtpSpecial.all.map { it.code }) {
+        val v = raw[code] ?: continue
+        out[code] = (v as? JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.toDoubleOrNull()?.toInt()
+    }
+    return null to out
+}
+
+/** Kết quả dán địa chỉ (POST /api/vtp/parse-address). */
+data class VtpParsedAddress(
+    /** ok: Viettel Post hiểu và chữ dán ghi rõ phường → điền. guess: phường đoán → chỉ điền khi shop bấm. none: không hiểu. */
+    val status: String,
+    val phone: String,
+    val street: String,
+    val region: String,
+    val guessRegion: String,
+    val place: String,
+    val newPlace: String,
+    val message: String,
+) {
+    companion object {
+        fun from(d: JsonObject) = VtpParsedAddress(
+            (d.text("status") ?: "none").let { if (it == "ok" || it == "guess") it else "none" },
+            d.text("phone") ?: "", d.text("street") ?: "", d.text("region") ?: "", d.text("guessRegion") ?: "",
+            d.text("place") ?: "", d.text("newPlace") ?: "", d.text("message") ?: "",
+        )
+    }
+}
+
+/** Dán địa chỉ khách gửi: máy chủ tách SĐT, nhờ Viettel Post đọc phường/tỉnh (chỉ hỏi cước, không tạo đơn). */
+suspend fun LiveClient.vtpParseAddress(text: String): Pair<String?, VtpParsedAddress?> {
+    val r = apiCall("/api/vtp/parse-address", "POST", buildJsonObject { put("text", text) }, 25)
+    if (r == null || r.first != 200) return errorText(r, "Không hỏi được Viettel Post") to null
+    return null to VtpParsedAddress.from(r.second)
+}
+
+/** Các chặng máy chủ đã lưu cho một vận đơn, mới nhất trước. */
+suspend fun LiveClient.vtpEvents(code: String): Pair<String?, List<VtpEvent>> {
+    val q = java.net.URLEncoder.encode(code, "UTF-8")
+    val r = apiCall("/api/vtp/events?code=$q", timeoutSec = 20) ?: return "Không kết nối được máy chủ ChốtLive." to emptyList()
+    if (r.first == 404) return "Máy chủ ChốtLive chưa lưu hành trình. Cập nhật máy chủ rồi thử lại." to emptyList()
+    if (r.first != 200) return (r.second.text("error") ?: "Không lấy được hành trình") to emptyList()
+    return null to (r.second.arr("events")?.mapNotNull { e ->
+        val d = e.asObj() ?: return@mapNotNull null
+        val at = d.num("at")?.toLong() ?: return@mapNotNull null
+        val st = d.num("status")?.toInt() ?: return@mapNotNull null
+        VtpEvent(at, st, d.text("statusName") ?: "", d.text("location") ?: "", d.text("note") ?: "",
+            d.text("employee") ?: "", d.text("phone") ?: "")
+    } ?: emptyList())
+}

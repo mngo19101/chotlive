@@ -121,7 +121,7 @@ class VtpDraftReply(val status: Int, val json: JsonElement?, val text: String, v
 /** Trả lời thô của một lần gửi (để test thay bằng hàm giả). */
 class VtpDraftRaw(val status: Int, val text: String, val nonce: String?)
 
-/** Gửi POST JSON; ném IOException khi mất mạng. */
+/** Gửi POST JSON (hoặc GET khi headers có VtpDraftHttp.METHOD = "GET"); ném IOException khi mất mạng. */
 typealias VtpDraftTransport = suspend (url: String, body: String, headers: Map<String, String>) -> VtpDraftRaw
 
 object VtpDraftHttp {
@@ -130,12 +130,16 @@ object VtpDraftHttp {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
     private val jsonType = "application/json".toMediaType()
+    /** Đầu mục giả chỉ để chọn cách gửi; không gửi lên Viettel Post. */
+    const val METHOD = ":method"
 
     val live: VtpDraftTransport = { url, body, headers ->
         withContext(Dispatchers.IO) {
-            val b = Request.Builder().url(url).post(body.toRequestBody(jsonType))
-                .header("Accept", "application/json, text/plain, */*")
-            for ((k, v) in headers) b.header(k, v)
+            val get = headers[METHOD] == "GET"
+            val b = Request.Builder().url(url)
+            if (get) b.get() else b.post(body.toRequestBody(jsonType))
+            b.header("Accept", "application/json, text/plain, */*")
+            for ((k, v) in headers) if (k != METHOD && !(get && k == "Content-Type")) b.header(k, v)
             client.newCall(b.build()).execute().use { r ->
                 VtpDraftRaw(r.code, r.body?.string() ?: "", r.header("X-Token-Nonce"))
             }

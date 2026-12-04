@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.chotlive.app.ChotLiveApp
 import com.chotlive.app.model.Clock
+import com.chotlive.app.model.VtpJourney
+import com.chotlive.app.model.VtpPlain
 import com.chotlive.app.model.Order
 import com.chotlive.app.model.OrderStatus
 import com.chotlive.app.model.Vtp
@@ -168,7 +170,8 @@ fun VtpConnectScreen(
         }
     }
 
-    LaunchedEffect(Unit) { if (client.vtp == null) client.refreshVtp() }
+    // Hỏi lại mỗi lần mở: webhook vừa chạy thì phần 1 hiện "Đang chạy" và phần 2 mở khoá ngay.
+    LaunchedEffect(Unit) { client.refreshVtp() }
     LaunchedEffect(client.vtpConnected) { if (client.vtpConnected && senders.isEmpty()) loadSenders() }
 
     SubPage("Kết nối ViettelPost") {
@@ -340,7 +343,8 @@ private fun OptionList(options: List<Pair<String, String>>, selected: String, on
 // MARK: - Kết quả gửi (trong bảng Nháp vận đơn)
 
 @Composable
-fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>) {
+/** `onDone`: đang nằm trong tab Chờ gửi (không phải bảng), bấm Xong / ✕ thì quay lại danh sách. */
+fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>, onDone: (() -> Unit)? = null) {
     val app = LocalApp.current
     val ui = LocalAppUI.current
     val okList = results.filter { it.ok }
@@ -351,7 +355,7 @@ fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>) {
                 T(if (allFromDraft) "Đã duyệt ${okList.size}/${results.size} đơn nháp" else "Đã tạo ${okList.size}/${results.size} vận đơn", 20f, BV.HEAVY, C.ink, track = -0.3f)
                 T(if (okList.isEmpty()) "Chưa tạo được vận đơn nào" else if (allFromDraft) "${okList.size} khách giữ nguyên mã nháp · đã chuyển Đang giao" else "${okList.size} khách đã chuyển sang Đang giao", 13f, BV.MEDIUM, C.muted)
             }
-            SheetClose()
+            SheetClose(onDone)
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -393,10 +397,10 @@ fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>) {
             Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (okList.isNotEmpty()) {
                     PrimaryButton("In tem ${okList.size} vận đơn", icon = IconName.PRINTER, fontSize = 15f) {
-                        VtpActions.printLabels(okList.map { it.code }, app, ui)
+                        VtpLabelPrinter.printLabels(okList.map { it.code }, app, ui)
                     }
                 }
-                OutlineButton("Xong", Modifier.fillMaxWidth(), height = 52f) { ui.dismissSheet() }
+                OutlineButton("Xong", Modifier.fillMaxWidth(), height = 52f) { if (onDone != null) onDone() else ui.dismissSheet() }
             }
         }
     }
@@ -475,26 +479,32 @@ fun VtpOrderBox(order: Order) {
         ui.present(0.42f) { VtpRedeliverSheet(code, name, prefill) }
     }
 
+    val plain = VtpJourney.plain(order)
+    // Nhãn nhỏ góc phải: chặng hiện tại (Lấy hàng / Trung chuyển / Đang phát / Đã giao), hoặc Cần xử lý / Đã huỷ / Hoàn về.
+    val phase = if (bad) "Cần xử lý" else if (plain.step > 0) VtpJourney.stepNames[plain.step - 1] else plain.title
+    val phaseInk = if (bad) C.red else if (plain.tone == VtpPlain.Tone.WAITING) C.muted else plain.tone.ink()
     CardBox(if (bad) C.badRow else C.card, if (bad) C.red.copy(alpha = 0.35f) else C.line, 12f, 15f) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(IconName.TRUCK, 16f, 2.3f, C.accent)
-            // Chữ "ViettelPost" luôn một dòng; trạng thái dài ("Tiếp nhận đơn hàng từ đối tác") tự thu nhỏ/cắt.
             T("ViettelPost", 15f, BV.BOLD, maxLines = 1)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.height(24.dp).capsule(if (bad) C.redSoft else if (delivered) C.greenSoft else C.peachSoft)
-                    .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                    T(if (bad) "Cần xử lý" else VtpTrack.statusName(order), 12f, BV.SEMIBOLD,
-                        if (bad) C.red else if (delivered) C.green else C.accent, shrink = true, minScale = 0.75f)
+                Box(Modifier.height(24.dp).capsule(if (bad) C.redSoft else plain.tone.fill()).padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center) {
+                    T(phase, 12f, BV.SEMIBOLD, phaseInk, shrink = true, minScale = 0.75f)
                 }
             }
         }
+        // Trạng thái bằng lời thường, 4 chặng, bưu tá đang giữ hàng, hành trình từng chặng.
+        VtpJourneySection(order, code)
         if (bad) {
-            Column(Modifier.fillMaxWidth().clip(rounded(14f)).background(C.redSoft).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                T(VtpTrack.statusName(order), 14f, BV.BOLD, C.red)
-                s?.vtpNote?.takeIf { it.isNotEmpty() }?.let { T("Lý do từ ViettelPost: $it", 12.5f, BV.MEDIUM, C.ink) }
-                if (at != null) T("${dayMonth(at)} ${timeText(at)}", 12f, BV.MEDIUM, C.muted)
+            s?.vtpNote?.takeIf { it.isNotEmpty() }?.let { n ->
+                Column(Modifier.fillMaxWidth().clip(rounded(14f)).background(C.redSoft).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    T("Lý do từ ViettelPost: $n", 12.5f, BV.MEDIUM, C.ink)
+                    if (at != null) T("${dayMonth(at)} ${timeText(at)}", 12f, BV.MEDIUM, C.muted)
+                }
             }
         }
+        HairLine()
         Row(Modifier.fillMaxWidth().height(60.dp).clip(rounded(14f)).background(C.field).tap { VtpActions.copy(code, app, ui) }
             .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -519,12 +529,12 @@ fun VtpOrderBox(order: Order) {
             if (mates.size > 1) InfoLine("Gộp", "${mates.size} đơn · ${money(mates.sumOf { it.total })} tiền hàng")
             s?.vtpFee?.takeIf { it > 0 }?.let { InfoLine("Cước", money(it)) }
             s?.vtpService?.takeIf { it.isNotEmpty() }?.let { InfoLine("Gói", it) }
-            if (!bad) InfoLine("Trạng thái", VtpTrack.statusName(order) + (at?.let { " · ${dayMonth(it)} ${timeText(it)}" } ?: ""))
-            if (!bad) s?.vtpNote?.takeIf { it.isNotEmpty() }?.let { InfoLine("Hành trình", it) }
+            // Chữ gốc của Viettel Post, để đối chiếu khi gọi tổng đài.
+            InfoLine("Viettel Post ghi", VtpTrack.statusName(order) + (at?.let { " · ${dayMonth(it)} ${timeText(it)}" } ?: ""))
             s?.exportedAt?.let { InfoLine("Tạo vận đơn", "${dayMonth(it)} ${timeText(it)}") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlineButton("In tem", Modifier.weight(1f), IconName.PRINTER, filled = true) { VtpActions.printLabels(listOf(code), app, ui) }
+            VtpLabelButton(code, Modifier.weight(1f))
             OutlineButton("Theo dõi", Modifier.weight(1f), IconName.TRUCK) { VtpActions.track(code, app, ui) }
         }
         // Vận đơn sai địa chỉ chờ huỷ: chỉ cần nút Huỷ vận đơn ở dưới, không phải phát lại / duyệt hoàn.

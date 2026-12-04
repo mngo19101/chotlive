@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.runtime.LaunchedEffect
+import com.chotlive.app.net.VtpDraftWatcher
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +43,8 @@ import com.chotlive.app.model.OrderItem
 import com.chotlive.app.model.OrderStatus
 import com.chotlive.app.model.ShipState
 import com.chotlive.app.model.Vtp
+import com.chotlive.app.model.VtpJourney
+import com.chotlive.app.model.VtpPlain
 import com.chotlive.app.model.VtpTrack
 import com.chotlive.app.model.dayMonth
 import com.chotlive.app.model.fullDate
@@ -61,9 +65,55 @@ fun confirmDelete(o: Order, store: Store, ui: AppUI, then: () -> Unit = {}) {
         ui.notify("Đơn đang có vận đơn ${VtpTrack.pretty(code)}. Huỷ vận đơn ở chi tiết đơn trước rồi mới xoá đơn.")
         return
     }
-    ui.confirm = ConfirmItem("Xoá đơn của ${o.customer.displayName}?", "Không thể khôi phục sau khi xoá.", "Xoá đơn") {
+    // Ghi rõ là xoá cả đơn: người bán từng bấm nút này để bỏ một món báo đỏ và mất hết đơn.
+    ui.confirm = ConfirmItem("Xoá cả đơn của ${o.customer.displayName}?",
+        "Xoá hết ${o.productCount} món · ${money(o.total)}. Lỡ tay thì khôi phục ở Tài khoản › Thùng rác (giữ ${Store.TRASH_DAYS} ngày)." +
+            (if (o.items.size > 1) "\n\nChỉ muốn bỏ một món thì dùng nút “Xoá món” trên dòng món đó." else ""),
+        "Xoá cả đơn") {
         store.deleteOrder(o)
         then()
+    }
+}
+
+/** "Xoá món" trên dòng báo đỏ: chỉ bỏ món đó. Món duy nhất thì đơn hết món nên đóng trang đơn. */
+private fun confirmRemoveUnpriced(o: Order, it: OrderItem, store: Store, ui: AppUI) {
+    val code = VtpTrack.code(o)
+    if (code != null && o.status != OrderStatus.DELIVERED) {
+        ui.notify("Đơn đang có vận đơn ${VtpTrack.pretty(code)}, tiền thu hộ đã gửi Viettel Post. Huỷ vận đơn trước rồi mới bỏ món.")
+        return
+    }
+    val last = o.items.size <= 1
+    ui.confirm = ConfirmItem("Bỏ món “${it.productLabel}” khỏi đơn?",
+        (if (last) "Đây là món duy nhất của đơn nên đơn cũng bị xoá." else "Chỉ bỏ món này. ${o.items.size - 1} món còn lại của đơn giữ nguyên.") +
+            " Lỡ tay thì khôi phục ở Tài khoản › Thùng rác.",
+        "Bỏ món") {
+        store.deleteItem(o.customer.id, it.id)
+        if (last) ui.pop()
+    }
+}
+
+/** Món chưa có giá (đơn 0 ₫, tem in ra không có giá): viền đỏ, nút Xoá món và Nhập giá. */
+@Composable
+private fun UnpricedProductRow(n: Int, o: Order, it: OrderItem, store: Store, ui: AppUI) {
+    Column(Modifier.padding(vertical = 4.dp).fillMaxWidth().border(2.dp, C.red, rounded(14f)).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(C.redSoft), contentAlignment = Alignment.Center) {
+                T("$n", 11f, BV.BOLD, C.red)
+            }
+            Box(Modifier.weight(1f)) { T(it.productLabel, 14f, BV.BOLD, maxLines = 1) }
+            T(timeText(it.ts), 12f, BV.SEMIBOLD, C.muted, maxLines = 1)
+            T(money(it.lineTotal), 14f, BV.BOLD, C.red, maxLines = 1)
+        }
+        Row(Modifier.padding(start = 33.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(IconName.TAG, 14f, 2.3f, C.red)
+            Box(Modifier.weight(1f)) { T("Chưa có giá", 12f, BV.SEMIBOLD, C.red, maxLines = 1) }
+            // Bỏ riêng bình luận báo đỏ này, không đụng các món khác của đơn.
+            Box(Modifier.height(28.dp).capsule(C.field, C.line).tap { confirmRemoveUnpriced(o, it, store, ui) }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center) { T("Xoá món", 12.5f, BV.BOLD, C.muted, maxLines = 1) }
+            Box(Modifier.height(28.dp).capsule(C.redSoft).tap { ui.push(Route.OrderEdit(o.id)) }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center) { T("Nhập giá", 12.5f, BV.BOLD, C.red, maxLines = 1) }
+        }
     }
 }
 
@@ -110,6 +160,56 @@ fun OrdersScreen() {
         VtpTrack.oneCardPerWaybill(l)
     }
 
+    // Trang chủ / Duyệt đơn nhờ mở thẳng một tab (vd. Chờ gửi).
+    LaunchedEffect(ui.ordersFilter) {
+        ui.ordersFilter?.let {
+            filter = it
+            ui.ordersFilter = null
+        }
+    }
+
+    @Composable
+    fun Header() {
+        PageHeader(if (filter == 2) "${groups.size} khách chờ gửi · mọi ngày"
+            else if (filter == 0) "${every.size} đơn · mọi ngày" else "${scoped.size} đơn · ${dateFilter.pillLabel}", "Đơn hàng") {
+            HeaderAddButton("Tạo đơn") { ui.push(Route.OrderCreate) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchField(search, { search = it }, Modifier.weight(1f),
+                if (client.vtpConnected) "Tìm tên, @tiktok, mã vận đơn" else "Tìm tên hoặc @tiktok")
+            CircleButton(IconName.FILTER) { ui.present(0.9f) { DateFilterSheet(dateFilter) { dateFilter = it } } }
+        }
+        // Cả 5 tab nằm gọn một hàng, không phải kéo ngang.
+        Row(Modifier.fillMaxWidth().cardStyle(18f).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StatusTab("Tất cả", VtpTrack.oneCardPerWaybill(every).size, filter == 0, Modifier.weight(1f)) { filter = 0 }
+            listOf("Đơn mới", "Chờ gửi", "Gom sau", "Đang giao").forEachIndexed { i, t ->
+                // Chờ gửi đếm theo khách (mỗi khách một vận đơn), mọi ngày, đúng danh sách trong tab.
+                StatusTab(t, if (i == 1) groups.size else counts[i], filter == i + 1, Modifier.weight(1f)) { filter = i + 1 }
+            }
+        }
+    }
+
+    if (filter == 2) {
+        // Chờ gửi: danh sách khách đã duyệt (gộp theo khách, mọi ngày) nằm luôn trong tab, thanh Đẩy nháp /
+        // Lên vận đơn ở dưới. Thay cho khung "N nháp chờ tạo vận đơn" + bảng "Nháp vận đơn" bật lên trước đây.
+        LaunchedEffect(Unit) {
+            // Mở Chờ gửi: hỏi Viettel Post các nháp còn không (nháp xoá trên Viettel Post thì đơn về Chưa đẩy).
+            val gone = VtpDraftWatcher.check(store, app.vtpDrafts)
+            if (gone.isNotEmpty()) {
+                val who = if (gone.size == 1) "Nháp của ${gone[0].customer}" else "${gone.size} nháp"
+                ui.notify("$who đã bị xoá trên Viettel Post, đơn về Chưa đẩy.")
+            }
+        }
+        Column(Modifier.fillMaxSize().background(C.bg)) {
+            Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = 2.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(Metrics.GAP.dp)) {
+                Header()
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) { VtpExportSheet(embedded = true, search = search) }
+        }
+        return
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().background(C.bg),
         contentPadding = PaddingValues(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = 2.dp, bottom = 16.dp),
@@ -117,24 +217,7 @@ fun OrdersScreen() {
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(Metrics.GAP.dp), modifier = Modifier.padding(bottom = 3.dp)) {
-                PageHeader(if (filter == 0) "${every.size} đơn · mọi ngày" else "${scoped.size} đơn · ${dateFilter.pillLabel}", "Đơn hàng") {
-                    HeaderAddButton("Tạo đơn") { ui.push(Route.OrderCreate) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SearchField(search, { search = it }, Modifier.weight(1f),
-                        if (client.vtpConnected) "Tìm tên, @tiktok, mã vận đơn" else "Tìm tên hoặc @tiktok")
-                    CircleButton(IconName.FILTER) { ui.present(0.9f) { DateFilterSheet(dateFilter) { dateFilter = it } } }
-                }
-                // Cả 5 tab nằm gọn một hàng, không phải kéo ngang.
-                Row(Modifier.fillMaxWidth().cardStyle(18f).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusTab("Tất cả", VtpTrack.oneCardPerWaybill(every).size, filter == 0, Modifier.weight(1f)) { filter = 0 }
-                    listOf("Đơn mới", "Chờ gửi", "Gom sau", "Đang giao").forEachIndexed { i, t ->
-                        StatusTab(t, counts[i], filter == i + 1, Modifier.weight(1f)) { filter = i + 1 }
-                    }
-                }
-                if (groups.isNotEmpty()) {
-                    ReadyExportBanner(groups, client.vtpConnected) { ui.present(0.42f) { VtpExportSheet() } }
-                }
+                Header()
                 if (filter == 4) {
                     val attention = shown.filter { VtpTrack.needsAction(it) }
                     if (attention.isNotEmpty()) VtpAttentionBanner(attention)
@@ -217,16 +300,24 @@ private fun OrderCard(o: Order, every: List<Order>, onPrint: () -> Unit) {
         val lastError = VtpTrack.lastError(o)
         val cancelled = VtpTrack.cancelledCode(o)
         if (code != null) {
-            // Mã vận đơn + trạng thái Viettel Post trên thẻ đơn; đỏ khi cần xử lý.
+            // Mã vận đơn + trạng thái Viettel Post bằng lời thường, chỗ hàng đang ở, thanh 4 chặng; đỏ khi cần xử lý.
             val bad = VtpTrack.needsAction(o)
-            val done = o.status == OrderStatus.DELIVERED
-            Row(Modifier.height(24.dp).capsule(if (bad) C.redSoft else if (done) C.greenSoft else C.peachSoft).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                T(VtpTrack.pretty(code), 12f, BV.HEAVY, C.ink, maxLines = 1)
-                T("·", 12f, BV.BOLD, C.muted)
-                Box(Modifier.weight(1f, fill = false)) {
-                    T(VtpTrack.statusName(o), 12f, BV.SEMIBOLD, if (bad) C.red else if (done) C.green else C.accent, shrink = true, minScale = 0.8f)
+            val p = VtpJourney.plain(o)
+            val ink = if (bad) C.red else if (p.tone == VtpPlain.Tone.WAITING) C.muted else p.tone.ink()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.height(24.dp).capsule(if (bad) C.redSoft else p.tone.fill()).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    T(VtpTrack.pretty(code), 12f, BV.HEAVY, C.ink, maxLines = 1)
+                    T("·", 12f, BV.BOLD, C.muted)
+                    Box(Modifier.weight(1f, fill = false)) {
+                        T(p.title, 12f, BV.SEMIBOLD, ink, shrink = true, minScale = 0.8f)
+                    }
                 }
+                val loc = o.ship?.vtpLocation
+                if (!loc.isNullOrEmpty() && (p.step == 2 || p.step == 3)) {
+                    T("Đang ở $loc", 12f, BV.MEDIUM, C.muted, Modifier.padding(start = 2.dp), maxLines = 1)
+                }
+                VtpProgressBar(p, Modifier.padding(horizontal = 2.dp))
             }
         } else if (VtpTrack.unknown(o)) {
             ShipTag(o.ship?.vtpHint?.takeIf { it.isNotEmpty() }?.let { "Viettel Post vừa báo vận đơn ${VtpTrack.pretty(it)} · mở đơn để xác nhận" }
@@ -242,7 +333,10 @@ private fun OrderCard(o: Order, every: List<Order>, onPrint: () -> Unit) {
 
         Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (code != null) {
-                OutlineButton("In tem", Modifier.weight(1f), IconName.PRINTER, filled = true) { VtpActions.printLabels(listOf(code), app, ui) }
+                // Bưu tá đang đi lấy / đi giao (hoặc giao chưa được): gọi luôn từ thẻ; lúc đó không cần in tem nữa.
+                val courier = if (VtpJourney.callCourierNow(o)) VtpJourney.courier(o) else null
+                if (courier != null) CallCourierButton(courier.phone, Modifier.weight(1f))
+                else VtpLabelButton(code, Modifier.weight(1f))
                 OutlineButton("Theo dõi", Modifier.weight(1f), IconName.TRUCK) { ui.push(Route.Order(o.id)) }
             } else {
                 OutlineButton(if (o.isPrinted) "In lại" else "In đơn", Modifier.weight(1f), IconName.PRINTER, filled = !o.isPrinted, onClick = onPrint)
@@ -287,7 +381,7 @@ fun OrderActionSheet(orderId: String) {
                 ui.push(Route.OrderComments(o.id))
             }
             HairLine()
-            ActionRow(IconName.TRASH, C.red, C.redSoft, "Xoá đơn", C.red, "Không thể khôi phục sau khi xoá") {
+            ActionRow(IconName.TRASH, C.red, C.redSoft, "Xoá đơn", C.red, "Vào Thùng rác, khôi phục được trong ${Store.TRASH_DAYS} ngày") {
                 ui.dismissSheet()
                 confirmDelete(o, store, ui)
             }
@@ -374,9 +468,15 @@ fun OrderDetailScreen(orderId: String) {
                             }
                         }
                         m.items.forEachIndexed { i, it ->
-                            if (i > 0 || (!many && index > 0)) HairLine()
+                            // Món chưa có giá đã có khung viền đỏ riêng, không cần thêm vạch ngăn.
+                            val prev = if (i > 0) m.items[i - 1] else null
+                            if ((i > 0 || (!many && index > 0)) && it.price > 0 && (prev == null || prev.price > 0)) HairLine()
                             index += 1
                             val n = index
+                            if (it.price <= 0) {
+                                UnpricedProductRow(n, m, it, store, ui)
+                                return@forEachIndexed
+                            }
                             Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                                 Box(Modifier.size(22.dp).clip(CircleShape).background(C.field), contentAlignment = Alignment.Center) {
                                     T("$n", 11f, BV.BOLD, C.muted)
@@ -389,6 +489,7 @@ fun OrderDetailScreen(orderId: String) {
                             }
                         }
                     }
+                    val missing = mates.sumOf { m -> m.items.count { it.price <= 0 } }
                     if (cod != null) {
                         EditedCodTotal("Tiền hàng", goods, "Thu hộ (COD)", cod, C.peachSoft, C.accent, C.accent)
                     } else {
@@ -397,6 +498,9 @@ fun OrderDetailScreen(orderId: String) {
                             T(if (many) "Tổng tiền hàng" else "Tổng tiền", 14f, BV.SEMIBOLD, modifier = Modifier.weight(1f))
                             T(money(goods), 18f, BV.HEAVY, C.ink, track = -0.4f, maxLines = 1)
                         }
+                    }
+                    if (missing > 0) {
+                        T("Còn $missing món chưa có giá, tổng tiền chưa đủ.", 12f, BV.SEMIBOLD, C.red, Modifier.padding(top = 7.dp))
                     }
                 }
                 VtpOrderBox(o)

@@ -171,7 +171,8 @@ class VtpTest {
         assertEquals(22, rows[6].size)
         val row = rows[7]
         assertEquals(22, row.size)
-        assertEquals(Vtp.Cell.Text("HD05+HD08"), row[1])
+        // Cột "Mã đơn hàng" để trống: Viettel Post tự cấp mã vận đơn.
+        assertNull(row[1])
         assertEquals(Vtp.Cell.Text("12 Trần Thái Tông, Phường Cầu Giấy, TP.Hà Nội"), row[4])
         assertEquals(Vtp.Cell.Text("Quần áo"), row[5])
         assertEquals(Vtp.Cell.Number(320_000), row[9])
@@ -289,7 +290,10 @@ class VtpTest {
         val p = VtpTrack.payload(g, 1_800_000_000_000)
         assertEquals(JsonPrimitive("lan.anh"), p["key"])
         assertEquals(JsonArray(listOf(JsonPrimitive("a-1"), JsonPrimitive("b-1"))), p["itemIds"])
-        assertEquals(JsonPrimitive("HDa+HDb"), p["ref"])
+        assertNull(p["ref"])
+        assertEquals(JsonPrimitive("Quần áo"), p["goodsName"])
+        // Không tick tính chất hàng thì gửi rỗng.
+        assertEquals(JsonPrimitive(""), p["special"])
         assertEquals(JsonPrimitive(180_000), p["cod"])
         assertEquals(JsonPrimitive(200_000), p["goods"])
         assertEquals(JsonPrimitive("0912345678"), p["phone"])
@@ -298,10 +302,9 @@ class VtpTest {
         assertEquals(JsonPrimitive(g.summary.address.line), p["address"])
         assertNull(p["size"])
 
-        // Vận đơn cũ đã huỷ: thêm hậu tố để Viettel Post nhận lại mã đơn.
+        // Vận đơn cũ đã huỷ: vẫn nhớ mã cũ; không gửi mã HD nên Viettel Post tự cấp mã mới.
         val c = order("c", ship = ShipInfo(state = "ready", pay = "cod", vtpOldCode = "156288120034", vtpKind = "cancelled"))
-        val p2 = VtpTrack.payload(Vtp.readyGroups(listOf(c))[0])
-        assertTrue((p2["ref"] as JsonPrimitive).content.startsWith("HDc-"))
+        assertNull(VtpTrack.payload(Vtp.readyGroups(listOf(c))[0])["ref"])
         assertEquals("156288120034", VtpTrack.cancelledCode(c))
     }
 

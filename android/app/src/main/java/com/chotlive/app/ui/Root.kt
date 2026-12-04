@@ -73,7 +73,7 @@ enum class AppTab(val title: String, val icon: IconName) {
     COMMENTS("Bình luận", IconName.MESSAGE_LINES),
     CUSTOMERS("Khách\nhàng", IconName.USERS),
     ORDERS("Đơn hàng", IconName.BAG),
-    ME("Tôi", IconName.USER),
+    ME("Tài khoản", IconName.USER),
 }
 
 sealed interface Route {
@@ -92,11 +92,18 @@ sealed interface Route {
     data object Vtp : Route
     /** Tôi › ViettelPost, cuộn thẳng tới phần 2 "Đẩy nháp". */
     data object VtpDraft : Route
+    /** Tôi › Thùng rác: đơn và món đã xoá trên máy này. */
+    data object Trash : Route
+    /** Doanh số › Doanh thu theo tháng; `month` là ngày đầu tháng mở trang. */
+    data class SalesMonth(val month: java.time.LocalDate) : Route
 }
 
 class PathEntry(val key: Long, val route: Route)
 class SheetItem(val id: Long, val dim: Float, val content: @Composable () -> Unit)
-class ConfirmItem(val title: String, val message: String, val action: String, val run: () -> Unit)
+class ConfirmItem(
+    val title: String, val message: String, val action: String,
+    val cancel: String = "Huỷ", val destructive: Boolean = true, val run: () -> Unit,
+)
 
 class AppUI {
     var tab by mutableStateOf(AppTab.SALES)
@@ -104,6 +111,8 @@ class AppUI {
     var sheet by mutableStateOf<SheetItem?>(null); private set
     var alert by mutableStateOf<String?>(null)
     var confirm by mutableStateOf<ConfirmItem?>(null)
+    /** Nhờ tab Đơn hàng chuyển sang một tab trạng thái (2 = Chờ gửi); tab đó đọc xong thì trả về null. */
+    var ordersFilter by mutableStateOf<Int?>(null)
     private var seq = 0L
 
     fun push(r: Route) { path.add(PathEntry(++seq, r)) }
@@ -241,12 +250,12 @@ fun MainShell(app: ChotLiveApp) {
                 containerColor = C.card,
                 title = { T(item.title, 18f, BV.BOLD) },
                 text = { T(item.message, 14f, BV.MEDIUM, C.muted) },
-                dismissButton = { TextButton(onClick = { ui.confirm = null }) { T("Huỷ", 15f, BV.BOLD, C.ink) } },
+                dismissButton = { TextButton(onClick = { ui.confirm = null }) { T(item.cancel, 15f, BV.BOLD, C.ink) } },
                 confirmButton = {
                     TextButton(onClick = {
                         ui.confirm = null
                         item.run()
-                    }) { T(item.action, 15f, BV.BOLD, C.red) }
+                    }) { T(item.action, 15f, BV.BOLD, if (item.destructive) C.red else C.accent) }
                 },
             )
         }
@@ -268,6 +277,8 @@ private fun Destination(route: Route) {
         Route.Notifications -> NotificationsScreen()
         Route.Help -> SupportChatScreen()
         Route.Appearance -> AppearanceScreen()
+        Route.Trash -> TrashScreen()
+        is Route.SalesMonth -> SalesMonthScreen(route.month)
         Route.Vtp -> VtpConnectScreen()
         Route.VtpDraft -> VtpConnectScreen(focusDraft = true)
     }

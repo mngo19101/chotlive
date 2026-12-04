@@ -455,7 +455,8 @@ class VtpDraftTest {
         assertEquals(g.summary.goods, VtpJ.int(b["PRODUCT_PRICE"]))
         assertEquals(10, VtpJ.int(b["RECEIVER_PROVINCE"]))
         assertEquals("1", VtpJ.str(b["SENDER_PROVINCE"]))
-        assertEquals("HD1", VtpJ.str(b["ORDER_REFERENCE"]))
+        // Từ bản iOS 1.4.0 không gửi mã HD: Viettel Post tự cấp mã.
+        assertEquals("", VtpJ.str(b["ORDER_REFERENCE"]))
         assertEquals(12, VtpJ.int(b["TYPE"]))
     }
 

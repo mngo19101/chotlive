@@ -225,8 +225,14 @@ class VtpDraftHub(
             try {
                 c.deleteDraft(code)
             } catch (e: Exception) {
+                if (e is VtpDraftError.Blocked) {
+                    failed += code to (e.message ?: "Lỗi không rõ")
+                    break
+                }
+                // Nháp đã mất sẵn trên Viettel Post (xoá tay trên web/app Viettel Post): coi như đã xoá.
+                val found = try { c.lookupDraft(code) } catch (x: Exception) { null }
+                if (found is VtpDraftLookup.Gone) continue
                 failed += code to (e.message ?: "Lỗi không rõ")
-                if (e is VtpDraftError.Blocked) break
             }
         }
         return failed

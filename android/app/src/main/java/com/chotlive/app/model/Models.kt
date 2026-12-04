@@ -119,10 +119,23 @@ data class ShipInfo(
     val weightG: Int? = null,
     val exportedAt: Long? = null,
     val batchId: String? = null,
+    /** Lúc đơn vào Chờ gửi (duyệt, hoàn tác xuất, huỷ vận đơn), mili giây: Chờ gửi xếp đơn mới duyệt lên đầu. */
+    val readyAt: Long? = null,
     /** Kích thước kiện (cm), bắt buộc khi nặng từ 10kg. */
     val lengthCm: Int? = null,
     val widthCm: Int? = null,
     val heightCm: Int? = null,
+    /** Tên hàng hoá nhập ở bảng Duyệt đơn, chỉ dùng khi tên hàng mặc định trong cài đặt Máy in để trống. */
+    val goodsName: String? = null,
+    /** Dịch vụ cộng thêm chọn ở bảng Duyệt đơn, mã cách nhau dấu phẩy ("GBH,GDK"); null là không chọn. */
+    val extras: String? = null,
+    /**
+     * Tính chất hàng hóa đặc biệt shop tick ở bảng Duyệt đơn ("HGC,PDVCL", VtpSpecial); null là không tick.
+     * Mã Viettel Post bắt buộc (giá trị cao, quá khổ) không lưu ở đây, Vtp.summarize tự thêm theo đơn.
+     */
+    val special: String? = null,
+    /** Ghi chú vận đơn chọn/gõ ở bảng Duyệt đơn (mẫu + nội dung khác); null là dùng ghi chú giao hàng của khách. */
+    val orderNote: String? = null,
     // Vận đơn Viettel Post tạo qua API: máy chủ ghi, app chỉ đọc (gửi lên máy chủ cũng bỏ qua).
     val vtpCode: String? = null,
     /** Mã vận đơn đã huỷ, để tra lại; đơn về Chờ gửi. */
@@ -144,6 +157,12 @@ data class ShipInfo(
     /** Đơn "chưa rõ vận đơn": mã Viettel Post vừa báo qua webhook mà chưa đơn nào nhận (máy chủ gợi ý, shop xác nhận). */
     val vtpHint: String? = null,
     val vtpHintCod: Int? = null,
+    /** Bưu cục / nơi hàng đang ở theo bản tin gần nhất có ghi nơi. */
+    val vtpLocation: String? = null,
+    /** Bưu tá Viettel Post báo kèm chặng gần nhất (đi lấy hoặc đi giao) và mã chặng đó. */
+    val vtpCourier: String? = null,
+    val vtpCourierPhone: String? = null,
+    val vtpCourierStatus: Int? = null,
     // Nháp Viettel Post do app đẩy từ máy (VtpDraftClient). App ghi, máy chủ chỉ lưu và đồng bộ.
     // Phải có ở đây: thiếu thì sửa đơn trên Android sẽ gửi ship không có các trường này và máy chủ xoá nhãn nháp
     // do iPhone đẩy.
@@ -167,6 +186,8 @@ data class Order(val key: String, val customer: Customer, val items: List<OrderI
     val id: String get() = customer.id + "|" + key
     val total: Int get() = items.sumOf { it.lineTotal }
     val productCount: Int get() = items.sumOf { maxOf(it.qty, 1) }
+    /** Số món chưa có giá (0 ₫): đơn báo đỏ, tổng tiền chưa đủ. */
+    val unpricedCount: Int get() = items.count { it.price <= 0 }
     val lastTs: Long get() = items.maxOfOrNull { it.ts } ?: 0
     val firstTs: Long get() = items.minOfOrNull { it.ts } ?: 0
     val isPrinted: Boolean get() = items.isNotEmpty() && items.all { it.printed }
@@ -221,6 +242,13 @@ data class Customer(
     val nickname: String = "",
     val items: List<OrderItem> = emptyList(),
     val address: DeliveryAddress? = null,
+    /**
+     * Nhãn shop chọn tay trong Hồ sơ khách ("new", "old", "big"). null hoặc "" là tự tính như cũ.
+     * Gửi "" (không để null) khi về Tự động để server xoá nhãn cũ.
+     */
+    val label: String? = null,
+    /** Shop đánh dấu khách bom hàng: nhãn "Bom hàng" hiện cạnh tên khi khách bình luận. */
+    val bom: Boolean? = null,
 ) {
     val total: Int get() = items.sumOf { it.lineTotal }
     val lastTs: Long get() = items.maxOfOrNull { it.ts } ?: 0
@@ -240,9 +268,68 @@ data class Customer(
     fun matchesName(q: String): Boolean =
         displayName.lowercase().contains(q) || nickname.lowercase().contains(q) || uniqueId.lowercase().contains(q)
 
+    /** Nhãn chọn tay; null là đang để Tự động. */
+    val manualLabel: CustomerLabel? get() = CustomerLabel.of(label)
+    val isBom: Boolean get() = bom == true
+    /** Nhãn tự tính như trước khi có chọn tay (Hồ sơ khách): Mua nhiều, Mới hôm nay, còn lại Khách cũ. */
+    val autoLabel: CustomerLabel?
+        get() = if (isBigSpender) CustomerLabel.BIG else if (isNewToday) CustomerLabel.NEW else if (items.isEmpty()) null else CustomerLabel.OLD
+    /** Nhãn hiện ở Hồ sơ khách: chọn tay thắng tự tính. */
+    val shownLabel: CustomerLabel? get() = manualLabel ?: autoLabel
+
     companion object {
         /** Mức chi tiêu được gắn nhãn "Mua nhiều". */
         const val BIG_SPENDER = 3_000_000
+    }
+}
+
+/** Nhãn khách shop chọn tay được. Giá trị thô gửi lên server, phải khớp NATIVE_LABELS ở native-sync.js. */
+enum class CustomerLabel(val raw: String, val text: String) {
+    NEW("new", "Mới"), OLD("old", "Khách cũ"), BIG("big", "Mua nhiều");
+
+    companion object {
+        fun of(raw: String?): CustomerLabel? = entries.firstOrNull { it.raw == raw }
+    }
+}
+
+/** Ngày đầu tháng của `d`. */
+fun monthStart(d: LocalDate): LocalDate = d.withDayOfMonth(1)
+
+/** Số liệu doanh thu của một tháng hoặc một năm (trang Doanh thu theo tháng). */
+data class SalesSummary(
+    val revenue: Int = 0,
+    val orders: Int = 0,
+    val customers: Int = 0,
+    val newCustomers: Int = 0,
+    /** Số ngày có ít nhất một món có giá. */
+    val daysSold: Int = 0,
+    /** Khách theo tiền mua giảm dần. */
+    val top: List<TopCustomer> = emptyList(),
+) {
+    data class TopCustomer(val customer: Customer, val total: Int, val orders: Int)
+}
+
+/**
+ * Một lần xoá trong Thùng rác: khách lúc xoá cùng các món bị xoá (`customer.items` chỉ chứa các món đó).
+ * Chỉ lưu trên máy này, giữ `Store.TRASH_DAYS` ngày.
+ */
+@Serializable
+data class TrashEntry(
+    val id: String,
+    val deletedAt: Long = 0,
+    /** "order": xoá cả đơn (một hoặc nhiều đơn của khách). "item": bỏ một món, hoặc bớt món khi sửa đơn. */
+    val kind: String = KIND_ORDER,
+    val customer: Customer,
+) {
+    val items: List<OrderItem> get() = customer.items
+    val total: Int get() = customer.total
+    val productCount: Int get() = items.sumOf { maxOf(it.qty, 1) }
+    /** Số đơn trong lần xoá (các món cùng groupId là một đơn). */
+    val orderCount: Int get() = items.map { it.groupId ?: "" }.toSet().size
+
+    companion object {
+        const val KIND_ORDER = "order"
+        const val KIND_ITEM = "item"
     }
 }
 

@@ -135,10 +135,41 @@ fun LiveScreen() {
                 T("${sessions.size} phiên", 12f, BV.MEDIUM, C.muted)
             }
             if (sessions.isEmpty()) EmptyNote("Chưa có phiên live nào. Bấm “Live mới” để bắt đầu đọc bình luận.", 24f)
-            Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
-                for (s in sessions) SessionRow(s) { ui.push(Route.Session(s.id)) }
+            if (filter.isSingleDay) {
+                Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                    for (s in sessions) SessionRow(s) { ui.push(Route.Session(s.id)) }
+                }
+            } else {
+                // Nhiều ngày: mỗi ngày một tiêu đề, để biết phiên nào thuộc ngày nào. Phiên qua nửa đêm tính vào ngày bắt đầu.
+                val days = sessions.groupBy { com.chotlive.app.model.Clock.day(it.start) }
+                Column(verticalArrangement = Arrangement.spacedBy(34.dp)) {
+                    for ((day, list) in days) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SessionDayHeader(day, list.sumOf { store.sessionOrderCount(it.id) }, list.size)
+                            Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
+                                for (s in list) SessionRow(s) { ui.push(Route.Session(s.id)) }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+/** "Hôm nay  Thứ Sáu, 4/12 ········ 1 phiên · 17 đơn". Ngày khác năm nay thì ghi cả năm. */
+@Composable
+private fun SessionDayHeader(day: java.time.LocalDate, orders: Int, count: Int) {
+    val today = com.chotlive.app.model.Clock.today()
+    val date = if (day.year == today.year) com.chotlive.app.model.shortDate(day) else com.chotlive.app.model.fullDate(day)
+    val near = if (day == today) "Hôm nay" else if (day == today.minusDays(1)) "Hôm qua" else null
+    val weekday = com.chotlive.app.model.longWeekday(day)
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        T(near ?: weekday, 14f, BV.HEAVY, if (day == today) C.accent else C.ink, maxLines = 1)
+        Box(Modifier.weight(1f)) {
+            T(if (near == null) date else "$weekday, $date", 12.5f, BV.SEMIBOLD, C.muted, Modifier.padding(bottom = 1.dp), maxLines = 1)
+        }
+        T("$count phiên · $orders đơn", 11.5f, BV.SEMIBOLD, C.muted, Modifier.padding(bottom = 1.dp), maxLines = 1)
     }
 }
 
@@ -1046,8 +1077,11 @@ fun SessionDetailScreen(sessionId: String) {
                 items(shown, key = { it.id }) { c ->
                     val cu = owner(c)
                     val open = expandedId == c.id
+                    val closing = store.isClosingComment(c)
+                    // Món đã lưu từ bình luận này mà chưa có giá (đơn 0 ₫, tem in ra không có dòng giá).
+                    val unpriced = if (closing) cu?.items?.firstOrNull { (it.commentId ?: it.id) == c.id && it.price <= 0 } else null
                     CommentRow(
-                        c, store.isClosingComment(c), cu, isNew(cu),
+                        c, closing, cu, isNew(cu),
                         expanded = open,
                         printedItems = if (open) store.printedItems(c, sessionId) else emptyList(),
                         onToggle = { expandedId = if (open) null else c.id },
@@ -1065,6 +1099,12 @@ fun SessionDetailScreen(sessionId: String) {
                             }
                         },
                         onOpenCustomer = cu?.takeIf { it.items.isNotEmpty() }?.let { who -> { ui.push(Route.Customer(who.id)) } },
+                        unpriced = unpriced,
+                        // "Nhập giá": mở màn sửa đơn chứa món đó.
+                        onEnterPrice = if (unpriced != null && cu != null) { {
+                            store.allOrders().firstOrNull { o -> o.customer.id == cu.id && o.items.any { it.id == unpriced.id } }
+                                ?.let { o -> ui.push(Route.OrderEdit(o.id)) }
+                        } } else null,
                     ) {
                         scope.launch { ui.notify(app.printComment(c)) }
                     }
@@ -1195,14 +1235,48 @@ fun CommentRow(
     onRemove: ((OrderItem) -> Unit)? = null,
     /** Ấn vào tên khách: mở hồ sơ khách. null = khách chưa mua lần nào, ấn tên thì sổ ra như ấn chỗ khác. */
     onOpenCustomer: (() -> Unit)? = null,
+    /** Món của bình luận này đã lưu mà chưa có giá: thẻ viền đỏ, có dòng nhắc và nút Nhập giá. */
+    unpriced: OrderItem? = null,
+    onEnterPrice: (() -> Unit)? = null,
     onPrint: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth()
             .cardStyle(20f, if (closing) C.peachRow else C.card, if (expanded) C.orange else if (closing) C.peachLine else C.line)
+            // Đã chốt mà chưa có giá: viền đỏ dày bao cả thẻ để lướt live là thấy ngay.
+            .then(if (unpriced != null) Modifier.border(2.dp, C.red, rounded(20f)) else Modifier)
     ) {
         CommentMain(c, closing, customer, isNew, onToggle, onOpenCustomer, onPrint)
+        if (unpriced != null) NoPriceLine(unpriced, onEnterPrice)
         if (expanded) PrintedDrawer(c, printedItems, onToggle, onRemove)
+    }
+}
+
+/** "Đã in · tem không có giá · đơn 0 ₫   Nhập giá ›" */
+@Composable
+private fun NoPriceLine(it: OrderItem, onEnterPrice: (() -> Unit)?) {
+    val red = C.red.copy(alpha = 0.45f)
+    Row(
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                drawLine(red, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+            }
+            .padding(start = DRAWER_LEAD.dp, end = 13.dp, top = 3.dp, bottom = 4.dp)
+            .heightIn(min = 30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(IconName.TAG, 14f, 2.3f, C.red)
+        Box(Modifier.weight(1f)) {
+            T(if (it.printed) "Đã in · tem không có giá · đơn 0 ₫" else "Chưa có giá · đơn 0 ₫", 12f, BV.SEMIBOLD, C.red,
+                shrink = true, minScale = 0.85f)
+        }
+        if (onEnterPrice != null) {
+            Box(Modifier.height(30.dp).plainTap { onEnterPrice() }, contentAlignment = Alignment.Center) {
+                T("Nhập giá ›", 12.5f, BV.BOLD, C.red, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -1225,9 +1299,15 @@ private fun CommentMain(
                 // Tên được ưu tiên chỗ (như layoutPriority bên iPhone); @tiktok chỉ lấy phần còn thừa.
                 // Không đặt nhiều ô weight ngang hàng: Row chia đều nên tên chỉ còn một phần ba hàng.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    // Đã mua từ trước ngày live này.
-                    val isOld = !isNew && customer?.items?.isNotEmpty() == true
-                    val hasBadge = customer?.isBigSpender == true || isNew || isOld
+                    // Nhãn chọn tay trong Hồ sơ khách thắng nhãn tự tính; "Bom hàng" đứng ngay cạnh.
+                    val label: com.chotlive.app.model.CustomerLabel? = customer?.manualLabel
+                        ?: if (customer?.isBigSpender == true) com.chotlive.app.model.CustomerLabel.BIG
+                        else if (isNew) com.chotlive.app.model.CustomerLabel.NEW
+                        // Đã mua từ trước ngày live này.
+                        else if (customer?.items?.isNotEmpty() == true) com.chotlive.app.model.CustomerLabel.OLD
+                        else null
+                    val bom = customer?.isBom == true
+                    val hasBadge = label != null || bom
                     // Tên và nhãn: ấn vào để mở hồ sơ khách.
                     Row(
                         Modifier.weight(1f, fill = false)
@@ -1237,11 +1317,10 @@ private fun CommentMain(
                         Box(if (hasBadge) Modifier.weight(1f, fill = false) else Modifier) {
                             T(c.nickname, 14.5f, BV.BOLD, maxLines = 1)
                         }
-                        when {
-                            customer?.isBigSpender == true -> Badge("Mua nhiều", C.accentDeep, C.peachCode, 11f, 20f, 6f)
-                            isNew -> Badge("Mới", C.green, C.greenSoft, 11f, 20f, 6f)
-                            isOld -> Badge("Khách cũ", C.oldInk, C.oldSoft, 11f, 20f, 6f)
-                            else -> Box(Modifier.weight(1f, fill = false)) { T("@" + c.uniqueId, 11f, BV.MEDIUM, C.muted, maxLines = 1) }
+                        if (hasBadge) {
+                            CustomerBadges(label, bom, 11f, 20f, 6f, live = true)
+                        } else {
+                            Box(Modifier.weight(1f, fill = false)) { T("@" + c.uniqueId, 11f, BV.MEDIUM, C.muted, maxLines = 1) }
                         }
                     }
                 }

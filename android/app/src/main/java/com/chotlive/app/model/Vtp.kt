@@ -37,8 +37,22 @@ object Vtp {
     /** Đơn thu hộ dưới mức này mà shop trả cước thì cộng phí ship vào tiền thu hộ. */
     const val SMALL_ORDER_LIMIT = 17_000
     const val SMALL_ORDER_SHIP_FEE = 17_000
-    /** Tên hàng hoá trên vận đơn: shop bán quần áo, không lấy tên/mã từ bình luận. */
-    const val GOODS_NAME = "Quần áo"
+    /** Tên hàng hoá mặc định trên vận đơn (không lấy tên/mã từ bình luận). Shop đổi ở cài đặt Máy in. */
+    const val DEFAULT_GOODS_NAME = "Quần áo"
+    const val GOODS_NAME_KEY = "vtpGoodsName"
+    const val GOODS_NAME_MISSING = "Chưa nhập tên hàng"
+    /** Đầu `batchId` của đơn duyệt xong chuyển thẳng Đang giao khi chưa kết nối Viettel Post (shop tự gửi). */
+    const val SELF_SHIP_BATCH_PREFIX = "self_"
+
+    /** Tên hàng trong cài đặt Máy in (Settings ghi vào); chuỗi rỗng là shop chọn nhập tên hàng ở mỗi lần duyệt đơn. */
+    @Volatile var goodsSetting: String = DEFAULT_GOODS_NAME
+
+    private val goodsSpaces = Regex("\\s+")
+
+    fun cleanGoods(s: String): String = s.trim().split(goodsSpaces).filter { it.isNotEmpty() }.joinToString(" ")
+
+    /** Đơn đã chuyển Đang giao theo kiểu shop tự gửi (không xuất file, không có vận đơn). */
+    fun isSelfShipped(o: Order): Boolean = (o.ship?.batchId ?: "").startsWith(SELF_SHIP_BATCH_PREFIX)
 
     /** Gói dịch vụ; mặc định Flashsale thỏa thuận (VSL9), giống web. */
     val services = listOf("VSL9" to "Flashsale thỏa thuận", "STK" to "Chuyển phát tiêu chuẩn", "SCN" to "Chuyển phát nhanh")
@@ -87,6 +101,8 @@ object Vtp {
         val deposit: Int = 0,
         val autoCod: Int = 0,
         val codOverridden: Boolean = false,
+        /** Giá trị hàng khai Viettel Post là số nhập tay, không phải tổng tiền các đơn. */
+        val goodsOverridden: Boolean = false,
         val goods: Int = 0,
         val cod: Int = 0,
         val weightG: Int = DEFAULT_WEIGHT_G,
@@ -97,6 +113,12 @@ object Vtp {
         val phone: String = "",
         val address: VtpAddress.Resolved = VtpAddress.Resolved(),
         val note: String = "",
+        /** Tên hàng hoá trên vận đơn; rỗng khi cài đặt để trống mà đơn chưa nhập tên hàng. */
+        val goodsName: String = DEFAULT_GOODS_NAME,
+        /** Mã dịch vụ cộng thêm đã chọn ("GBH", "GDK"…), theo thứ tự danh sách VtpExtras. */
+        val extras: List<String> = emptyList(),
+        /** Tính chất hàng hóa đặc biệt ("HGC", "PDVCL"…): shop tick cộng mã Viettel Post bắt buộc với đơn này. */
+        val special: List<String> = emptyList(),
         val problems: List<String> = emptyList(),
     )
 
@@ -112,12 +134,20 @@ object Vtp {
      * `realFee`: cước thật Viettel Post vừa báo cho nháp này. Có thì đơn thu hộ thấp hơn cước đó chuyển
      * người gửi trả cước và cộng đúng cước đó vào thu hộ; chưa có thì tạm tính theo 17.000đ.
      */
-    fun summarize(lines: List<Line>, address: DeliveryAddress?, nickname: String, realFee: Int? = null): Summary {
+    fun summarize(
+        lines: List<Line>, address: DeliveryAddress?, nickname: String, realFee: Int? = null,
+        goodsSetting: String = Vtp.goodsSetting,
+    ): Summary {
+        // Cài đặt có tên hàng thì mọi vận đơn dùng tên đó; để trống thì lấy tên nhập lúc duyệt (đơn mới nhất thắng).
+        val goodsName = if (goodsSetting.isEmpty()) {
+            last(lines) { s -> s.goodsName?.let { cleanGoods(it) }?.takeIf { it.isNotEmpty() } } ?: ""
+        } else goodsSetting
         // "shipOnly": dữ liệu cũ của web, coi như đã bank.
         val goodsPaid = { l: Line -> l.ship?.pay == "paid" || l.ship?.pay == "shipOnly" }
         val allPaid = lines.isNotEmpty() && lines.all(goodsPaid)
         // Giá trị đơn nhập tay chỉ là giá trị hàng khai Viettel Post; tiền thu hộ vẫn tính theo tiền các đơn.
-        val goods = last(lines) { it.goodsOverride } ?: lines.sumOf { maxOf(0, it.total) }
+        val goodsOverride = last(lines) { it.goodsOverride }
+        val goods = goodsOverride ?: lines.sumOf { maxOf(0, it.total) }
         val unpaidRaw = lines.filter { !goodsPaid(it) }.sumOf { maxOf(0, it.total) }
         val deposit = minOf(unpaidRaw, lines.sumOf { maxOf(0, it.ship?.deposit ?: 0) })
         val unpaid = unpaidRaw - deposit
@@ -152,16 +182,24 @@ object Vtp {
 
         val resolved = VtpAddress.resolve(address)
         val phone = (address?.phone ?: "").filter { it.isDigit() || it == '+' }
+        // Ghi chú chọn ở bảng Duyệt đơn (đơn mới nhất thắng); chưa chọn thì vẫn là ghi chú giao hàng của khách.
+        val note = last(lines) { s -> s.orderNote?.takeIf { it.isNotEmpty() } } ?: address?.note ?: ""
+        val extras = VtpExtras.clean(last(lines) { it.extras })
+        // Viettel Post bắt buộc HGC (từ 3 triệu) và PQKQT (từ 100kg / cạnh 1,5m): thiếu là họ từ chối tính cước.
+        val special = VtpSpecial.clean(VtpSpecial.clean(last(lines) { it.special }) + VtpSpecial.required(goods, cod, weightG, size))
         val problems = mutableListOf<String>()
         if (!phonePattern.matches(phone)) problems += "Thiếu số điện thoại"
         if (!resolved.ok) problems += resolved.reason
         if (weightG >= SIZE_REQUIRED_G && size == null) problems += "Từ 10kg phải nhập kích thước"
+        if (goodsName.isEmpty()) problems += GOODS_NAME_MISSING
         return Summary(
             allPaid = allPaid, senderPays = senderPays, forcedSender = payer == "receiver" && senderPays,
             shipFee = shipFee, feeIsReal = feeIsReal, deposit = deposit, autoCod = autoCod, codOverridden = override != null,
+            goodsOverridden = goodsOverride != null,
             goods = goods, cod = cod, weightG = weightG, size = size, qty = lines.sumOf { it.qty },
             receiver = cleanName(address?.receiver?.takeIf { it.isNotEmpty() } ?: nickname),
-            phone = phone, address = resolved, note = address?.note ?: "", problems = problems,
+            phone = phone, address = resolved, note = note, goodsName = goodsName, extras = extras, special = special,
+            problems = problems,
         )
     }
 
@@ -197,7 +235,12 @@ object Vtp {
             // Lần tạo vận đơn trước chưa rõ kết quả: chưa cho gửi lại, kẻo ra hai vận đơn.
             val locked = orders.any { VtpTrack.unknown(it) }
             Group(c, orders, recentExported(c.id, all, now), if (locked) sum.copy(problems = sum.problems + VtpTrack.UNKNOWN_PROBLEM) else sum)
-        }.sortedBy { it.orders[0].lastTs }
+        }
+            // Khách vừa duyệt lên đầu, duyệt trước trôi dần xuống. Đơn duyệt từ bản cũ (chưa có mốc duyệt) lấy giờ chốt.
+            .sortedWith(compareByDescending<Group> { readyTime(it) }.thenBy { it.id })
+
+    /** Lần gần nhất một đơn của khách vào Chờ gửi (mili giây). */
+    fun readyTime(g: Group): Long = g.orders.maxOfOrNull { it.ship?.readyAt ?: it.lastTs } ?: 0
 
     // MARK: - File Excel
 
@@ -228,13 +271,14 @@ object Vtp {
         )
         groups.forEachIndexed { i, g ->
             val s = g.summary
-            val codes = g.orders.mapNotNull { it.code }.filter { it.isNotEmpty() }.joinToString("+").take(50)
             val note = s.note.take(150)
-            val row = mutableListOf<Cell?>(n(i + 1), if (codes.isEmpty()) null else t(codes))
-            row += listOf(t(s.receiver), t(s.phone), t(s.address.line), t(GOODS_NAME))
+            // Mã đơn hàng: để trống, Viettel Post tự cấp mã vận đơn.
+            val row = mutableListOf<Cell?>(n(i + 1), null)
+            row += listOf(t(s.receiver), t(s.phone), t(s.address.line), t(s.goodsName.take(150)))
             row += listOf(n(maxOf(s.qty, 1)), n(s.weightG), n(s.goods), n(s.cod))
             row += listOf(t("Bưu kiện"), null, t(service.ifEmpty { DEFAULT_SERVICE }))
-            row += listOf(null, null) // Dịch vụ cộng thêm: để trống, không SMS; Thu tiền xem hàng
+            // Dịch vụ cộng thêm: mã đã chọn ở bảng Duyệt đơn, cách nhau dấu phẩy; Thu tiền xem hàng để trống.
+            row += listOf(if (s.extras.isEmpty()) null else t(s.extras.joinToString(",")), null)
             row += s.size?.let { listOf(n(it.first), n(it.second), n(it.third)) } ?: listOf(null, null, null)
             row += t(if (s.senderPays) "Người gửi trả" else "Người nhận trả")
             row += if (note.isEmpty()) null else t(note)
@@ -377,6 +421,7 @@ object Xlsx {
 // MARK: - Vận đơn tạo qua API
 
 /** Cước dự tính và địa chỉ Viettel Post hiểu cho một nháp (máy chủ hỏi giá, không tạo đơn). */
+@kotlinx.serialization.Serializable
 data class VtpQuote(
     val ok: Boolean,
     val fee: Int,
@@ -393,7 +438,8 @@ data class VtpQuote(
         fun signature(g: Vtp.Group, service: String): String {
             val s = g.baseSummary ?: g.summary
             val size = s.size?.let { "${it.first}x${it.second}x${it.third}" } ?: ""
-            return listOf(g.id, s.address.line, "${s.cod}", "${s.goods}", "${s.weightG}", size, service).joinToString("|")
+            return listOf(g.id, s.address.line, "${s.cod}", "${s.goods}", "${s.weightG}", size, service,
+                s.extras.joinToString(","), s.special.joinToString(",")).joinToString("|")
         }
     }
 }
@@ -482,14 +528,9 @@ object VtpTrack {
     /** Dữ liệu một khách gửi lên máy chủ, cùng cách tính với file Excel và với web (vtpPayload). */
     fun payload(g: Vtp.Group, now: Long = Clock.now): JsonObject {
         val s = g.summary
-        val codes = g.orders.mapNotNull { it.code }.filter { it.isNotEmpty() }.joinToString("+")
-        val base = codes.ifEmpty { g.customer.id }
-        // Vận đơn cũ đã huỷ thì Viettel Post không nhận lại đúng mã đơn đó: thêm hậu tố.
-        val retry = if (g.orders.any { !it.ship?.vtpOldCode.isNullOrEmpty() }) "-" + now.toString(36).takeLast(4) else ""
         return buildJsonObject {
             put("key", g.id)
             putJsonArray("itemIds") { g.orders.forEach { o -> o.items.forEach { add(kotlinx.serialization.json.JsonPrimitive(it.id)) } } }
-            put("ref", base.take(50 - retry.length) + retry)
             put("receiver", s.receiver)
             put("phone", s.phone)
             put("address", s.address.line)
@@ -498,13 +539,17 @@ object VtpTrack {
                 put("province", s.address.newProvince.ifEmpty { s.address.province })
                 put("ward", s.address.newWard.ifEmpty { s.address.ward })
             }
-            put("goodsName", Vtp.GOODS_NAME)
+            put("goodsName", s.goodsName)
             put("qty", maxOf(s.qty, 1))
             put("weightG", s.weightG)
             put("goods", s.goods)
             put("cod", s.cod)
             put("senderPays", s.senderPays)
             put("note", s.note.take(150))
+            // Dịch vụ cộng thêm chọn ở bảng Duyệt đơn; máy chủ lọc lại theo danh sách được phép.
+            put("extras", s.extras.joinToString(","))
+            // Tính chất hàng hóa đặc biệt (gồm cả mã bắt buộc); máy chủ gửi kèm dịch vụ cộng thêm cho Viettel Post.
+            put("special", s.special.joinToString(","))
             s.size?.let { z ->
                 put("size", buildJsonArray {
                     add(kotlinx.serialization.json.JsonPrimitive(z.first))

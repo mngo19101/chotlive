@@ -1,6 +1,9 @@
 package com.chotlive.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
+import com.chotlive.app.net.vtpRunning
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +60,39 @@ fun VtpSectionHeader(number: Int, title: String, hint: String, color: Color = C.
 @Composable
 private fun DraftCard(spacing: Float = 12f, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().cardStyle(20f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(spacing.dp)) { content() }
+}
+
+/** Phần 1 chưa "Đang chạy": ô đăng nhập mờ và không bấm được, kèm lời nhắc cần làm gì ở phần 1. */
+@Composable
+private fun DraftLockedCard(loggedIn: Boolean, connected: Boolean) {
+    DraftCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { T(if (loggedIn) "Đẩy nháp đang khoá" else "Đăng nhập trên máy này", 15f, BV.BOLD, maxLines = 1) }
+            Row(Modifier.height(21.dp).capsule(C.peachSoft).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(IconName.LOCK, 11f, 2.6f, C.accent)
+                T(if (connected) "Chờ phần 1 chạy" else "Cần phần 1 trước", 11f, BV.SEMIBOLD, C.accent, maxLines = 1)
+            }
+        }
+        Row(Modifier.fillMaxWidth().clip(rounded(14f)).background(C.peachSoft).border(1.dp, C.peachLine, rounded(14f))
+            .padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(IconName.LOCK, 15f, 2.4f, C.accent, Modifier.padding(top = 1.dp))
+            T(if (connected) "Phần 1 chưa “Đang chạy”. Dán địa chỉ webhook ở thẻ “Tự cập nhật trạng thái” phía trên vào partner2.viettelpost.vn, rồi Lên vận đơn một đơn. Khi Viettel Post báo trạng thái về, phần 2 tự mở."
+              else "Kết nối phần 1 trước để app nhận trạng thái đơn Viettel Post trả về.", 12.5f, BV.SEMIBOLD, C.accent)
+        }
+        if (!loggedIn) {
+            Column(Modifier.alpha(0.5f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for ((label, ph) in listOf("Số điện thoại / tên đăng nhập" to "0987…", "Mật khẩu Viettel Post" to "••••••••")) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        T(label, 12f, BV.MEDIUM, C.muted)
+                        Box(Modifier.fillMaxWidth().height(48.dp).clip(rounded(14f)).background(C.field).padding(horizontal = 15.dp),
+                            contentAlignment = Alignment.CenterStart) { T(ph, 15f, BV.SEMIBOLD, C.placeholder) }
+                    }
+                }
+            }
+            PrimaryButton("Đăng nhập", fontSize = 15f, enabled = false) {}
+        }
+    }
 }
 
 @Composable
@@ -127,6 +163,11 @@ fun VtpDraftSection() {
     LaunchedEffect(active.kho) { matchKhoToSender() }
 
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.GAP.dp)) {
+        // Phần 2 cần phần 1 "Đang chạy" trước (đã lưu token và đã nhận trạng thái đơn qua webhook).
+        // Máy đã đăng nhập từ trước thì vẫn hiện thẻ tài khoản để còn đăng xuất được.
+        if (!app.client.vtpRunning) {
+            DraftLockedCard(active.loggedIn, app.client.vtpConnected)
+        } else {
         if (hub.clients.size > 1) {
             DraftCard(4f) {
                 Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -246,6 +287,7 @@ fun VtpDraftSection() {
                     }
                 }
             }
+        }
         }
 
         if (active.loggedIn) {

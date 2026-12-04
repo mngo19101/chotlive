@@ -4,6 +4,7 @@ import com.chotlive.app.model.Customer
 import com.chotlive.app.model.LiveComment
 import com.chotlive.app.model.LiveSession
 import com.chotlive.app.model.TikTokAccount
+import com.chotlive.app.model.TrashEntry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -72,6 +73,8 @@ data class LocalSnapshot(
     val activeAccountId: String? = null,
     val keywords: List<String>? = null,
     val sync: SyncState? = null,
+    /** Thùng rác của máy này (đơn, món đã xoá). null ở file của bản cũ. */
+    val trash: List<TrashEntry>? = null,
 )
 
 @Serializable

@@ -37,6 +37,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +51,7 @@ import com.chotlive.app.model.compactMoney
 import com.chotlive.app.model.fullDate
 import com.chotlive.app.model.longWeekday
 import com.chotlive.app.model.money
+import com.chotlive.app.model.monthStart
 import com.chotlive.app.model.relativeDay
 import com.chotlive.app.model.shortDate
 import com.chotlive.app.model.timeText
@@ -158,12 +161,19 @@ fun LoginScreen() {
 
 // MARK: - Doanh số
 
+/** Số tháng gần nhất hiện ở chế độ "Tháng" của biểu đồ. */
+private const val MONTHS_SHOWN = 6
+
 @Composable
 fun DashboardScreen() {
     val app = LocalApp.current
     val store = app.store
     val client = app.client
+    val ui = LocalAppUI.current
+    // 7 hoặc 30 ngày; 0 là xem theo tháng (MONTHS_SHOWN tháng gần nhất).
     var days by remember { mutableIntStateOf(7) }
+    // Cột đang được chạm; null là cột cuối (hôm nay / tháng này).
+    var pickedBar by remember { mutableStateOf<Int?>(null) }
     val today = Clock.today()
 
     val customers = store.customers
@@ -172,13 +182,16 @@ fun DashboardScreen() {
     val deltaYesterday = if (prevDay > 0) ((revenueToday - prevDay).toDouble() / prevDay * 100).roundToInt() else null
     val previousMonth = today.minusMonths(1)
     val revenueMonth = remember(customers, today) { store.revenue(today, 31) }
+    // So với cùng số ngày của tháng trước, để giữa tháng không bị so lệch.
     val prevMonth = remember(customers, today) { store.revenue(previousMonth, today.dayOfMonth) }
     val deltaMonth = if (prevMonth > 0) ((revenueMonth - prevMonth).toDouble() / prevMonth * 100).roundToInt() else null
+    val wholePrevMonth = remember(customers, today) { store.revenue(previousMonth, 31) }
     val newToday = customers.count { it.isNewToday }
     val todayCount = remember(customers, today) { store.customersToday().size }
     val series = remember(customers, today, days) {
-        (days - 1 downTo 0).map { off -> today.minusDays(off.toLong()).let { it to store.revenue(it) } }
+        if (days == 0) store.monthlyRevenues(MONTHS_SHOWN, today) else store.dailyRevenues(days, today)
     }
+    fun openMonth(m: LocalDate) = ui.push(Route.SalesMonth(monthStart(m)))
 
     BoxWithConstraints(Modifier.fillMaxSize().background(C.bg)) {
         val chartHeight = maxOf(300.dp, maxHeight - 372.5.dp)
@@ -229,31 +242,40 @@ fun DashboardScreen() {
                     T("$todayCount", 30f, BV.HEAVY, C.ink, Modifier.padding(top = 8.dp), track = -1f)
                     T("$newToday khách mới", 12f, BV.SEMIBOLD, C.accent, Modifier.padding(top = 4.dp), maxLines = 1)
                 }
-                Column(Modifier.weight(0.583f).fillMaxHeight().cardStyle(20f).padding(start = 17.dp, end = 17.dp, top = 17.dp, bottom = 12.dp)) {
+                // Chạm thẻ là mở trang Doanh thu theo tháng (xem được các tháng trước).
+                Column(Modifier.weight(0.583f).fillMaxHeight().cardStyle(20f).plainTap { openMonth(today) }
+                    .padding(start = 17.dp, end = 12.dp, top = 15.dp, bottom = 12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(IconName.CALENDAR, 16f, color = C.muted)
-                        T("Doanh thu tháng ${today.monthValue}", 13f, BV.MEDIUM, C.muted, shrink = true)
+                        Box(Modifier.weight(1f)) { T("Doanh thu tháng ${today.monthValue}", 13f, BV.MEDIUM, C.muted, shrink = true, minScale = 0.8f) }
+                        Box(Modifier.size(22.dp).clip(CircleShape).background(C.peachSoft), contentAlignment = Alignment.Center) {
+                            Icon(IconName.CHEVRON_RIGHT, 12f, 2.8f, C.accent)
+                        }
                     }
-                    T(money(revenueMonth), 24f, BV.HEAVY, C.ink, Modifier.padding(top = 13.dp), track = -0.8f, shrink = true)
+                    T(money(revenueMonth), 24f, BV.HEAVY, C.ink, Modifier.padding(top = 10.dp), track = -0.8f, shrink = true, minScale = 0.6f)
+                    // Ghi rõ khoảng ngày đang so ("1–4/11"), để đầu tháng không bán mà cuối tháng có bán thì không ghi "chưa có dữ liệu".
                     val pm = previousMonth.monthValue
+                    val end = minOf(today.dayOfMonth, previousMonth.lengthOfMonth())
+                    val span = if (end <= 1) "1/$pm" else "1–$end/$pm"
                     if (deltaMonth != null) {
-                        T("${if (deltaMonth >= 0) "+" else ""}$deltaMonth% so với tháng $pm", 12f, BV.SEMIBOLD,
-                            if (deltaMonth >= 0) C.green else C.red, Modifier.padding(top = 4.dp), shrink = true)
+                        T("${if (deltaMonth >= 0) "+" else ""}$deltaMonth% so với $span", 12f, BV.SEMIBOLD,
+                            if (deltaMonth >= 0) C.green else C.red, Modifier.padding(top = 4.dp), shrink = true, minScale = 0.8f)
                     } else {
-                        T("Chưa có dữ liệu tháng $pm", 12f, BV.SEMIBOLD, C.muted, Modifier.padding(top = 4.dp), shrink = true)
+                        T(if (wholePrevMonth > 0) "Cả tháng $pm: ${compactMoney(wholePrevMonth)}" else "Tháng $pm chưa có doanh thu",
+                            12f, BV.SEMIBOLD, C.muted, Modifier.padding(top = 4.dp), shrink = true, minScale = 0.8f)
                     }
                 }
             }
             // Biểu đồ
             Column(Modifier.fillMaxWidth().height(chartHeight).cardStyle(24f).padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("Doanh thu theo ngày", 15f, BV.BOLD, modifier = Modifier.weight(1f), shrink = true)
+                    Box(Modifier.weight(1f)) { T("Doanh thu", 15f, BV.BOLD, shrink = true, minScale = 0.8f) }
                     Row(Modifier.clip(rounded(13f)).background(C.track).padding(3.dp)) {
-                        for ((title, value) in listOf("7 ngày" to 7, "30 ngày" to 30)) {
+                        for ((title, value) in listOf("7 ngày" to 7, "30 ngày" to 30, "Tháng" to 0)) {
                             val sel = days == value
                             OnAccent(sel) {
                                 Box(Modifier.height(28.dp).clip(rounded(10f)).background(if (sel) C.orange else C.track)
-                                    .plainTap { days = value }.padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
+                                    .plainTap { days = value; pickedBar = null }.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
                                     T(title, 12f, if (sel) BV.BOLD else BV.SEMIBOLD, if (sel) C.ink else C.muted, maxLines = 1)
                                 }
                             }
@@ -261,20 +283,48 @@ fun DashboardScreen() {
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    BarChart(series, labelEveryBar = days == 7, Modifier.fillMaxWidth().height(170.dp))
+                    BarChart(series, labelEveryBar = days != 30, Modifier.fillMaxWidth().height(170.dp), monthly = days == 0,
+                        selected = pickedBar, onSelect = { pickedBar = it },
+                        onOpen = if (days == 0) { i -> openMonth(series[i].first) } else null)
                 }
+                if (days == 0 && series.isNotEmpty()) {
+                    val picked = series[minOf(pickedBar ?: series.lastIndex, series.lastIndex)].first
+                    Row(Modifier.fillMaxWidth().height(28.dp).plainTap { openMonth(picked) },
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        T("Xem chi tiết tháng ${picked.monthValue}", 12f, BV.BOLD, C.accent, maxLines = 1)
+                        Gap(4f)
+                        Icon(IconName.CHEVRON_RIGHT, 12f, 2.8f, C.accent)
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
+                        T("Chạm vào cột bất kỳ để xem doanh thu ngày đó", 12f, BV.MEDIUM, C.muted, shrink = true, minScale = 0.8f)
+                    }
+                }
+                Gap(12f)
             }
             Gap(2f)
         }
     }
 }
 
-/** Biểu đồ cột: 2 vạch đứt, trục đáy, cột hôm nay màu cam kèm số tiền. */
+/**
+ * Biểu đồ cột: 2 vạch đứt, trục đáy, cột đang chọn (mặc định cột cuối) màu cam kèm số tiền.
+ * `monthly`: mỗi cột là một tháng (ngày đầu tháng), nhãn "T11". `onOpen`: chạm lại cột đang chọn thì gọi hàm này.
+ */
 @Composable
-fun BarChart(data: List<Pair<LocalDate, Int>>, labelEveryBar: Boolean, modifier: Modifier) {
+fun BarChart(
+    data: List<Pair<LocalDate, Int>>,
+    labelEveryBar: Boolean,
+    modifier: Modifier,
+    monthly: Boolean = false,
+    selected: Int? = null,
+    onSelect: (Int) -> Unit = {},
+    onOpen: ((Int) -> Unit)? = null,
+) {
     val line = C.line
     val bar = C.bar
     val deep = C.orangeDeep
+    val sel = (selected ?: data.lastIndex).coerceAtMost(data.lastIndex)
     BoxWithConstraints(modifier) {
         val w = maxWidth
         val h = maxHeight
@@ -285,7 +335,15 @@ fun BarChart(data: List<Pair<LocalDate, Int>>, labelEveryBar: Boolean, modifier:
         val inset = if (data.size > 10) 0.dp else 1.dp
         val column = (w - inset * 2) / maxOf(data.size, 1)
         val barWidth = if (data.size > 10) maxOf(column - 3.dp, 2.dp) else minOf(29.dp, column - 8.dp)
-        Canvas(Modifier.fillMaxSize()) {
+        // Nửa bề rộng nhãn số tiền, để nhãn ở cột sát mép không bị cắt.
+        val valueEdge = if (!labelEveryBar) 45.dp else if (monthly) 28.dp else 20.dp
+        Canvas(Modifier.fillMaxSize().pointerInput(data, sel, onOpen) {
+            detectTapGestures { pos ->
+                if (data.isEmpty()) return@detectTapGestures
+                val i = ((pos.x - inset.toPx()) / column.toPx()).toInt().coerceIn(0, data.lastIndex)
+                if (onOpen != null && i == sel) onOpen(i) else onSelect(i)
+            }
+        }) {
             val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
             val topPx = top.toPx()
             val plotPx = plot.toPx()
@@ -294,27 +352,31 @@ fun BarChart(data: List<Pair<LocalDate, Int>>, labelEveryBar: Boolean, modifier:
             }
             drawLine(line, Offset(0f, topPx + plotPx), Offset(size.width, topPx + plotPx), 1.dp.toPx())
             data.forEachIndexed { i, (_, v) ->
-                val isToday = i == data.lastIndex
                 val bh = maxOf(v.toFloat() / maxValue * plotPx * 0.95f, 3.dp.toPx())
                 val cx = inset.toPx() + column.toPx() * (i + 0.5f)
                 val bw = barWidth.toPx()
                 val r = (if (data.size > 10) 3.dp else 7.dp).toPx()
-                drawRoundRect(if (isToday) deep else bar, Offset(cx - bw / 2, topPx + plotPx - bh), Size(bw, bh), CornerRadius(r, r))
+                drawRoundRect(if (i == sel) deep else bar, Offset(cx - bw / 2, topPx + plotPx - bh), Size(bw, bh), CornerRadius(r, r))
             }
         }
         data.forEachIndexed { i, (day, v) ->
-            val isToday = i == data.lastIndex
+            val isLast = i == data.lastIndex
+            val isSel = i == sel
             val cx = inset + column * (i + 0.5f)
             val bh = maxOf(plot * (v.toFloat() / maxValue * 0.95f), 3.dp)
-            if (isToday && v > 0) {
-                Box(Modifier.offset(x = minOf(cx, w - 20.dp) - 40.dp, y = top + plot - bh - 20.dp).width(80.dp), contentAlignment = Alignment.Center) {
-                    T(compactMoney(v), 12f, BV.BOLD, C.accent, maxLines = 1)
+            if (isSel && (v > 0 || !isLast)) {
+                // Ở chế độ 30 ngày không đủ chỗ cho nhãn ngày, nên ghi kèm ngày vào số tiền.
+                val text = if (v > 0) compactMoney(v) else "0"
+                val x = minOf(maxOf(cx, valueEdge), w - valueEdge)
+                Box(Modifier.offset(x = x - 60.dp, y = top + plot - bh - 20.dp).width(120.dp), contentAlignment = Alignment.Center) {
+                    T(if (labelEveryBar) text else "${shortDate(day)} · $text", 12f, BV.BOLD, C.accent, maxLines = 1)
                 }
             }
-            if (labelEveryBar || i % 5 == 4 || isToday) {
+            if (labelEveryBar || i % 5 == 4 || isLast) {
+                val label = if (monthly) "T${day.monthValue}" else if (labelEveryBar) weekdayLabel(day) else shortDate(day)
                 Box(Modifier.offset(x = cx - 30.dp, y = top + plot + 6.dp).width(60.dp), contentAlignment = Alignment.Center) {
-                    T(if (labelEveryBar) weekdayLabel(day) else shortDate(day), if (labelEveryBar) 12f else 10f,
-                        if (isToday) BV.BOLD else BV.MEDIUM, if (isToday) C.ink else C.muted, maxLines = 1)
+                    T(label, if (labelEveryBar && data.size <= 8) 12f else 10f,
+                        if (isSel) BV.BOLD else BV.MEDIUM, if (isSel) C.ink else C.muted, maxLines = 1)
                 }
             }
         }
@@ -361,191 +423,5 @@ fun CustomersScreen() {
             }
         }
         items(list, key = { it.id }) { c -> CustomerRow(c, store.orders(c).size) { ui.push(Route.Customer(c.id)) } }
-    }
-}
-
-@Composable
-private fun CustomerRow(c: Customer, orderCount: Int, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().height(69.dp).cardStyle(18f).tap(onClick = onClick).padding(horizontal = 15.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Avatar(c.initials, c.id)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                // Tên + nhãn chiếm hết phần còn lại sau số tiền. Không đặt hai ô weight ngang hàng:
-                // Row chia đều chỗ cho các ô weight nên tên chỉ còn nửa hàng và bị co nhỏ.
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f, fill = false)) { T(c.displayName, 15f, BV.BOLD, shrink = true, minScale = 0.85f) }
-                    if (c.isBigSpender) {
-                        Box(Modifier.padding(start = 7.dp)) { Badge("Mua nhiều") }
-                    } else if (c.isNewToday) {
-                        Box(Modifier.padding(start = 7.dp)) { Badge("Mới", C.green, C.greenSoft) }
-                    }
-                }
-                T(money(c.total), 14f, BV.HEAVY, maxLines = 1)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                T("@${c.uniqueId} · ${relativeDay(c.lastTs)}", 12f, BV.MEDIUM, C.muted, Modifier.weight(1f), maxLines = 1)
-                T("$orderCount đơn", 12f, BV.MEDIUM, C.muted, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-fun CustomerDetailScreen(customerId: String) {
-    val app = LocalApp.current
-    val store = app.store
-    val ui = LocalAppUI.current
-    /** Các ngày đang mở trong lịch sử mua hàng. */
-    var openDays by remember { mutableStateOf(setOf<java.time.LocalDate>()) }
-    SubPage("Hồ sơ khách hàng") {
-        val c = store.customers.firstOrNull { it.id == customerId }
-        if (c == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T("Khách không còn tồn tại", 14f, BV.MEDIUM, C.muted) }
-            return@SubPage
-        }
-        val orders = remember(c) { store.orders(c) }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(Metrics.GAP.dp),
-        ) {
-            // Hồ sơ
-            Column(Modifier.fillMaxWidth().cardStyle(20f).padding(start = 17.dp, end = 17.dp, top = 18.dp, bottom = 17.dp),
-                verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Avatar(c.initials, c.id, 56f, 19f)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(Modifier.weight(1f, fill = false)) { T(c.displayName, 18f, BV.BOLD, shrink = true, minScale = 0.85f) }
-                            when {
-                                c.isBigSpender -> Badge("Mua nhiều")
-                                c.isNewToday -> Badge("Mới", C.green, C.greenSoft)
-                                c.items.isNotEmpty() -> Badge("Khách cũ", C.oldInk, C.oldSoft)
-                            }
-                        }
-                        T("@" + c.uniqueId, 13f, BV.MEDIUM, C.muted, maxLines = 1)
-                    }
-                }
-                HairLine()
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Summary(money(c.total), "Tổng chi tiêu", Modifier.weight(1f))
-                    VLine(36f)
-                    Summary("${orders.size}", "Số đơn", Modifier.weight(1f))
-                    VLine(36f)
-                    Summary(shortDate(c.lastTs), "Mua gần nhất", Modifier.weight(1f))
-                }
-            }
-            // Địa chỉ
-            val a = c.address ?: com.chotlive.app.model.DeliveryAddress()
-            Column(Modifier.fillMaxWidth().cardStyle(20f).padding(start = 17.dp, end = 17.dp, top = 15.dp, bottom = 7.dp)) {
-                Row(Modifier.padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(IconName.PIN, 17f, color = C.accent)
-                    T("Địa chỉ nhận hàng", 15f, BV.BOLD, modifier = Modifier.weight(1f), maxLines = 1)
-                    Row(Modifier.height(35.dp).capsule(C.field).tap { ui.push(Route.AddressEdit(c.id)) }.padding(horizontal = 15.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(IconName.PENCIL, 13f, 2.3f)
-                        T("Sửa", 13f, BV.BOLD)
-                    }
-                }
-                AddressRow("Người nhận", a.receiver.ifEmpty { c.nickname })
-                HairLine()
-                AddressRow("Số điện thoại", a.phone)
-                HairLine()
-                AddressRow("Địa chỉ", a.street)
-                HairLine()
-                AddressRow("Phường / Quận\n/ Tỉnh", a.region)
-                HairLine()
-                AddressRow("Ghi chú giao", a.note)
-            }
-            // Lịch sử: gom theo ngày, ấn vào ngày để mở các đơn riêng của ngày đó (không gộp).
-            val days = remember(orders) {
-                orders.groupBy { Clock.day(it.lastTs) }.toList()
-                    .map { (day, list) -> day to list.sortedByDescending { it.lastTs } }
-                    .sortedByDescending { it.first }
-            }
-            Column(Modifier.fillMaxWidth().cardStyle(20f).padding(start = 17.dp, end = 17.dp, top = 15.dp, bottom = 8.dp)) {
-                Row(Modifier.padding(bottom = 5.dp)) {
-                    T("Lịch sử mua hàng", 15f, BV.BOLD, modifier = Modifier.weight(1f))
-                    T("${orders.size} đơn · ${days.size} ngày", 12f, BV.MEDIUM, C.muted)
-                }
-                days.forEachIndexed { i, (day, list) ->
-                    if (i > 0) HairLine()
-                    val open = day in openDays
-                    DayHeader(day, list, open) { openDays = if (open) openDays - day else openDays + day }
-                    if (open) {
-                        Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            list.forEach { o ->
-                                val title = o.items.firstNotNullOfOrNull { it.sessionId }
-                                    ?.let { sid -> store.sessions.firstOrNull { it.id == sid }?.title } ?: "Đơn tạo tay"
-                                OrderBox(o, title) { ui.push(Route.Order(o.id)) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Summary(value: String, label: String, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        T(value, 16f, BV.HEAVY, C.ink, track = -0.3f, shrink = true)
-        T(label, 11f, BV.MEDIUM, C.muted, maxLines = 1)
-    }
-}
-
-@Composable
-private fun AddressRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        T(label, 13f, BV.MEDIUM, C.muted, Modifier.width(100.dp))
-        T(value.ifEmpty { "Chưa có" }, 14f, BV.SEMIBOLD, if (value.isEmpty()) C.faint else C.ink, Modifier.weight(1f))
-    }
-}
-
-/** Một dòng ngày trong lịch sử mua hàng: ấn để mở / đóng các đơn của ngày đó. */
-@Composable
-private fun DayHeader(day: java.time.LocalDate, orders: List<Order>, open: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().plainTap(onClick = onClick).padding(vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) {
-            Icon(if (open) IconName.CHEVRON_DOWN else IconName.CHEVRON_RIGHT, 14f, 2.6f, if (open) C.accentDeep else C.muted)
-        }
-        T("${weekdayLabel(day)} ${shortDate(day)}", 15f, BV.HEAVY, C.ink, track = -0.4f, maxLines = 1)
-        if (day == Clock.today()) T("· hôm nay", 12f, BV.MEDIUM, C.muted, maxLines = 1)
-        Box(Modifier.weight(1f))
-        Badge("${orders.size} đơn", C.accentDeep, C.peachSoft)
-        T(money(orders.sumOf { it.total }), 14f, BV.HEAVY, maxLines = 1)
-    }
-}
-
-/** Một đơn riêng trong ngày: phiên, giờ, trạng thái và các món. */
-@Composable
-private fun OrderBox(o: Order, title: String, onClick: () -> Unit) {
-    Column(Modifier.padding(start = 24.dp).fillMaxWidth().cardStyle(14f, fill = C.field).plainTap(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f, fill = false)) { T(title, 14f, BV.BOLD, maxLines = 1) }
-            T(timeText(o.lastTs), 12f, BV.MEDIUM, C.muted, maxLines = 1)
-            Box(Modifier.weight(1f))
-            if (com.chotlive.app.model.VtpTrack.isReturned(o)) Badge("Hoàn về", C.red, C.redSoft) else StatusBadge(o.status)
-        }
-        o.items.forEach { item ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.weight(1f, fill = false)) { T(item.productLabel, 13f, BV.SEMIBOLD, maxLines = 1) }
-                T("× ${maxOf(item.qty, 1)}", 12f, BV.MEDIUM, C.muted, maxLines = 1)
-                Box(Modifier.weight(1f))
-                T(money(item.lineTotal), 13f, BV.SEMIBOLD, maxLines = 1)
-            }
-        }
-        if (o.items.size > 1) {
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                T("Tổng", 13f, BV.MEDIUM, C.muted, Modifier.weight(1f))
-                T(money(o.total), 14f, BV.HEAVY, maxLines = 1)
-            }
-        }
     }
 }

@@ -51,6 +51,8 @@ class ChotLiveApp : Application() {
         AddressBook.source = { assets.open("AddressData.json").bufferedReader().use { it.readText() } }
         Thread { AddressBook.new }.start()
         settings = Settings(this)
+        com.chotlive.app.net.VtpQuoteCache.init(this)
+        com.chotlive.app.net.VtpWebFeeCache.init(this)
         auth = AuthStorage(this)
         notifier = SupportNotifier(this)
         store = Store(filesDir, auth.currentAccountKey())

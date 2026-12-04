@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.chotlive.app.model.Clock
 import com.chotlive.app.model.Customer
+import com.chotlive.app.model.CustomerLabel
 import com.chotlive.app.model.DateFilter
 import com.chotlive.app.model.DeliveryAddress
 import com.chotlive.app.model.LiveComment
@@ -15,11 +16,14 @@ import com.chotlive.app.model.Order
 import com.chotlive.app.model.OrderItem
 import com.chotlive.app.model.OrderStatus
 import com.chotlive.app.model.PriceParser
+import com.chotlive.app.model.SalesSummary
 import com.chotlive.app.model.ShipInfo
 import com.chotlive.app.model.ShipState
 import com.chotlive.app.model.TikTokAccount
+import com.chotlive.app.model.TrashEntry
 import com.chotlive.app.model.Vtp
 import com.chotlive.app.model.VtpTrack
+import com.chotlive.app.model.monthStart
 import java.io.File
 import java.time.LocalDate
 import java.util.UUID
@@ -34,6 +38,8 @@ class Store(private val directory: File, account: String?) {
     var comments by mutableStateOf(listOf<LiveComment>()); private set
     var customers by mutableStateOf(listOf<Customer>()); private set
     var sessions by mutableStateOf(listOf<LiveSession>()); private set
+    /** Thùng rác: đơn và món đã xoá trên máy này, mới nhất trước. */
+    var trash by mutableStateOf(listOf<TrashEntry>()); private set
     var accounts by mutableStateOf(listOf<TikTokAccount>()); private set
     var activeAccountId by mutableStateOf<String?>(null); private set
     var keywords by mutableStateOf(DEFAULT_KEYWORDS); private set
@@ -86,6 +92,7 @@ class Store(private val directory: File, account: String?) {
         comments = emptyList()
         customers = emptyList()
         sessions = emptyList()
+        trash = emptyList()
         accounts = emptyList()
         activeAccountId = null
         keywords = DEFAULT_KEYWORDS
@@ -217,6 +224,11 @@ class Store(private val directory: File, account: String?) {
 
     // MARK: - Khách & đơn
 
+    /** Chỉ dùng trong test: đặt sẵn danh sách khách (không lưu xuống máy). */
+    internal fun replaceCustomersForTest(list: List<Customer>) {
+        customers = list
+    }
+
     private inline fun editCustomers(block: (MutableList<Customer>) -> Unit) {
         customers = customers.toMutableList().also(block)
     }
@@ -321,6 +333,7 @@ class Store(private val directory: File, account: String?) {
     fun deleteItem(customerId: String, itemId: String) {
         val idx = customers.indexOfFirst { it.id == customerId }
         if (idx < 0) return
+        putInTrash(customers[idx], setOf(itemId), TrashEntry.KIND_ITEM)
         editCustomers { list ->
             val rest = list[idx].items.filter { it.id != itemId }
             if (rest.isEmpty()) list.removeAt(idx) else list[idx] = list[idx].copy(items = rest)
@@ -360,6 +373,7 @@ class Store(private val directory: File, account: String?) {
     fun restore(r: RemovedItem) {
         // Còn nằm trong danh sách xoá chưa gửi thì server sẽ bỏ món này đi, nên rút ra trước.
         syncState = syncState.copy(deletedItems = syncState.deletedItems - r.item.id)
+        dropFromTrash(setOf(r.item.id))
         val idx = customers.indexOfFirst { it.id == r.customer.id }
         if (idx >= 0) {
             if (customers[idx].items.any { it.id == r.item.id }) return
@@ -379,6 +393,7 @@ class Store(private val directory: File, account: String?) {
         val idx = customers.indexOfFirst { it.id == o.customer.id }
         if (idx < 0) return
         val ids = o.items.map { it.id }.toSet()
+        putInTrash(customers[idx], ids, TrashEntry.KIND_ORDER)
         editCustomers { list ->
             val rest = list[idx].items.filter { !ids.contains(it.id) }
             if (rest.isEmpty()) list.removeAt(idx) else list[idx] = list[idx].copy(items = rest)
@@ -387,11 +402,36 @@ class Store(private val directory: File, account: String?) {
         save()
     }
 
+    /**
+     * Xoá nhiều đơn một lần (mọi đơn của một khách ở Chờ gửi), lưu một lần.
+     * `draftsGone`: nháp Viettel Post của các đơn này đã xoá trên Viettel Post, khôi phục từ Thùng rác thì không còn nhãn nháp.
+     */
+    fun deleteOrders(list: List<Order>, draftsGone: Boolean = false) {
+        val byCustomer = LinkedHashMap<String, MutableSet<String>>()
+        for (o in list) byCustomer.getOrPut(o.customer.id) { mutableSetOf() }.addAll(o.items.map { it.id })
+        if (byCustomer.isEmpty()) return
+        for ((cid, ids) in byCustomer) {
+            val idx = customers.indexOfFirst { it.id == cid }
+            if (idx < 0) continue
+            putInTrash(customers[idx], ids, TrashEntry.KIND_ORDER, dropDraft = draftsGone)
+            editCustomers { l ->
+                val rest = l[idx].items.filter { !ids.contains(it.id) }
+                if (rest.isEmpty()) l.removeAt(idx) else l[idx] = l[idx].copy(items = rest)
+            }
+            touchCustomer(cid, ids)
+        }
+        save()
+    }
+
     /** Thay toàn bộ sản phẩm của đơn bằng danh sách đã sửa. */
     fun updateOrder(o: Order, edited: List<OrderItem>) {
         val idx = customers.indexOfFirst { it.id == o.customer.id }
         if (idx < 0) return
         val ids = o.items.map { it.id }.toSet()
+        val dropped = ids - edited.map { it.id }.toSet()
+        if (dropped.isNotEmpty()) {
+            putInTrash(customers[idx], dropped, if (edited.isEmpty()) TrashEntry.KIND_ORDER else TrashEntry.KIND_ITEM)
+        }
         editCustomers { list ->
             val rest = list[idx].items.filter { !ids.contains(it.id) } + edited
             if (rest.isEmpty()) list.removeAt(idx) else list[idx] = list[idx].copy(items = rest)
@@ -421,6 +461,23 @@ class Store(private val directory: File, account: String?) {
         touchCustomer(cid)
         save()
         return "$cid|$group"
+    }
+
+    /** Nhãn chọn tay trong Hồ sơ khách; null là về Tự động (ghi "" để server xoá nhãn cũ). */
+    fun setLabel(label: CustomerLabel?, customerId: String) {
+        val idx = customers.indexOfFirst { it.id == customerId }
+        if (idx < 0) return
+        editCustomers { it[idx] = it[idx].copy(label = label?.raw ?: "") }
+        touchCustomer(customerId)
+        save()
+    }
+
+    fun setBom(on: Boolean, customerId: String) {
+        val idx = customers.indexOfFirst { it.id == customerId }
+        if (idx < 0) return
+        editCustomers { it[idx] = it[idx].copy(bom = on) }
+        touchCustomer(customerId)
+        save()
     }
 
     fun setAddress(a: DeliveryAddress, customerId: String) {
@@ -498,7 +555,7 @@ class Store(private val directory: File, account: String?) {
      * Tiền cọc ghi ở đơn đầu tiên, các cài đặt khác ghi ở mọi đơn, giống web.
      * `dropped`: đơn đã duyệt nhưng bị bỏ tick, đưa về chưa duyệt để không còn gộp chung vận đơn.
      */
-    fun approve(orderIds: List<String>, state: ShipState, base: ShipInfo, dropped: List<String> = emptyList()) {
+    fun approve(orderIds: List<String>, state: ShipState, base: ShipInfo, dropped: List<String> = emptyList(), now: Long = Clock.now) {
         val changes = LinkedHashMap<String, ShipInfo>()
         for (id in dropped) {
             val s = order(id)?.ship ?: continue
@@ -515,14 +572,100 @@ class Store(private val directory: File, account: String?) {
                 draftCode = old?.draftCode, draftAt = old?.draftAt, draftHash = old?.draftHash,
                 draftAccount = old?.draftAccount, draftError = old?.draftError, draftErrorAt = old?.draftErrorAt,
                 exportedAt = null, batchId = null,
+                readyAt = if (state == ShipState.READY) now else null,
             )
         }
         setShip(changes)
     }
 
-    /** Đã xuất file Viettel Post: các đơn chuyển Đang giao và rời khỏi thanh Sẵn sàng xuất. */
-    fun markExported(orders: List<Order>, now: Long = Clock.now) {
-        val batch = "vtp_" + now.toString(36)
+    /** Vuốt "Gom sau" ở tab Chờ gửi: chỉ đổi trạng thái, giữ nguyên cọc, COD, dịch vụ, mã nháp… đã duyệt. */
+    fun holdOrders(list: List<Order>) {
+        val changes = LinkedHashMap<String, ShipInfo>()
+        for (o in list) {
+            val s = order(o.id)?.ship ?: continue
+            changes[o.id] = s.copy(state = ShipState.HOLD.raw, readyAt = null)
+        }
+        setShip(changes)
+    }
+
+    /**
+     * Chưa kết nối Viettel Post: duyệt xong chuyển thẳng Đang giao (shop tự gửi), không qua Chờ gửi.
+     * Ghi như đã xuất (`exported`) nên bảng Duyệt đơn vẫn có "Về Chờ gửi" để đưa về Chờ gửi khi lỡ tay.
+     */
+    fun approveAndShip(orderIds: List<String>, base: ShipInfo, dropped: List<String> = emptyList(), now: Long = Clock.now) {
+        approve(orderIds, ShipState.READY, base, dropped, now)
+        // Đọc lại đơn sau khi duyệt để giữ ship vừa ghi (cọc, COD, tên hàng…).
+        val fresh = orderIds.mapNotNull { order(it) }
+        if (fresh.isEmpty()) return
+        markExported(fresh, now, Vtp.SELF_SHIP_BATCH_PREFIX)
+    }
+
+    /**
+     * Gộp các đơn chưa gửi của một khách thành 1 đơn (mọi món chung một `groupId`), trả về id đơn mới.
+     * Cài đặt gửi lấy theo đơn đã duyệt xa nhất (Chờ gửi > Gom sau > chưa duyệt, rồi mới duyệt nhất), như tick chung trong bảng Duyệt đơn.
+     * Tiền cọc cộng lại; thu hộ / giá trị nhập tay bỏ để tính lại theo hàng gộp.
+     */
+    fun mergeOrders(list: List<Order>): String? {
+        val fresh = list.mapNotNull { order(it.id) }.filter { canRegroup(it) }
+        val cid = fresh.firstOrNull()?.customer?.id ?: return null
+        if (fresh.size < 2 || fresh.any { it.customer.id != cid }) return null
+        val idx = customers.indexOfFirst { it.id == cid }
+        if (idx < 0) return null
+        fun rank(o: Order) = when (Vtp.state(o)) {
+            ShipState.READY -> 3
+            ShipState.HOLD -> 2
+            else -> 1
+        }
+        var ship = fresh.filter { it.ship != null }
+            .maxWithOrNull(compareBy<Order>({ rank(it) }, { it.ship?.readyAt ?: 0L }, { it.lastTs }))?.ship
+        if (ship != null) {
+            val deposit = fresh.sumOf { it.ship?.deposit ?: 0 }
+            ship = ship.copy(deposit = if (deposit > 0) deposit else ship.deposit, codOverride = null, goodsOverride = null)
+        }
+        val group = MERGE_PREFIX + UUID.randomUUID().toString().take(8).lowercase()
+        val ids = fresh.flatMap { o -> o.items.map { it.id } }.toSet()
+        editCustomers { l ->
+            l[idx] = l[idx].copy(items = l[idx].items.map { if (ids.contains(it.id)) it.copy(groupId = group, ship = ship) else it })
+        }
+        clearManualCod(cid)
+        touchCustomer(cid)
+        save()
+        return "$cid|$group"
+    }
+
+    /** Tách đơn đã gộp trở lại thành từng đơn theo ngày mua. Tiền cọc giữ ở ngày mới nhất, cài đặt gửi giữ nguyên. */
+    fun splitByDay(o: Order): Boolean {
+        val fresh = order(o.id) ?: return false
+        if (!canRegroup(fresh)) return false
+        val idx = customers.indexOfFirst { it.id == fresh.customer.id }
+        if (idx < 0) return false
+        val days = fresh.items.map { Clock.day(it.ts) }.toSet()
+        if (days.size < 2) return false
+        val newest = days.max()
+        val groups = days.associateWith { "split-" + UUID.randomUUID().toString().take(8).lowercase() }
+        val ids = fresh.items.map { it.id }.toSet()
+        editCustomers { l ->
+            l[idx] = l[idx].copy(items = l[idx].items.map {
+                if (!ids.contains(it.id)) it else {
+                    val d = Clock.day(it.ts)
+                    val s = it.ship?.let { sh ->
+                        sh.copy(deposit = if (d != newest) 0 else sh.deposit, codOverride = null, goodsOverride = null)
+                    }
+                    it.copy(groupId = groups[d], ship = s)
+                }
+            })
+        }
+        touchCustomer(fresh.customer.id)
+        save()
+        return true
+    }
+
+    /**
+     * Đã xuất file Viettel Post: các đơn chuyển Đang giao và rời khỏi thanh Sẵn sàng xuất.
+     * `batchPrefix` "self_": shop tự gửi (chưa kết nối Viettel Post), để màn đơn ghi đúng là không xuất file.
+     */
+    fun markExported(orders: List<Order>, now: Long = Clock.now, batchPrefix: String = "vtp_") {
+        val batch = batchPrefix + now.toString(36)
         setShip(orders.associate { o ->
             o.id to (o.ship ?: ShipInfo()).copy(state = ShipState.EXPORTED.raw, exportedAt = now, batchId = batch)
         }, shipping = true)
@@ -533,7 +676,7 @@ class Store(private val directory: File, account: String?) {
         val batch = o.ship?.batchId
         val list = orders(o.customer).filter { it.id == o.id || (batch != null && it.ship?.batchId == batch) }
         setShip(list.associate { x ->
-            x.id to (x.ship ?: ShipInfo()).copy(state = ShipState.READY.raw, exportedAt = null, batchId = null)
+            x.id to (x.ship ?: ShipInfo()).copy(state = ShipState.READY.raw, exportedAt = null, batchId = null, readyAt = Clock.now)
         }, shipping = false)
     }
 
@@ -597,7 +740,7 @@ class Store(private val directory: File, account: String?) {
         val now = Clock.now
         setShip(allOrders().filter { it.ship?.vtpCode == code }.associate { o ->
             o.id to (o.ship ?: ShipInfo()).copy(
-                state = ShipState.READY.raw, vtpOldCode = code, vtpCode = null, vtpKind = "cancelled", vtpStatus = 107,
+                state = ShipState.READY.raw, readyAt = now, vtpOldCode = code, vtpCode = null, vtpKind = "cancelled", vtpStatus = 107,
                 vtpStatusName = name, vtpStatusAt = now, exportedAt = null, batchId = null,
             )
         }, shipping = false)
@@ -646,6 +789,149 @@ class Store(private val directory: File, account: String?) {
         }
 
     fun customersToday(): List<Customer> = customers.filter { it.itemsToday.isNotEmpty() }
+
+    /** Doanh thu từng ngày trong `days` ngày kết thúc ở `through`, cũ tới mới. */
+    fun dailyRevenues(days: Int, through: LocalDate): List<Pair<LocalDate, Int>> {
+        if (days <= 0) return emptyList()
+        val first = through.minusDays((days - 1).toLong())
+        val totals = HashMap<LocalDate, Int>()
+        for (c in customers) for (it in c.items) {
+            val d = Clock.day(it.ts)
+            if (d >= first && d <= through) totals[d] = (totals[d] ?: 0) + it.lineTotal
+        }
+        return (0 until days).map { first.plusDays(it.toLong()).let { d -> d to (totals[d] ?: 0) } }
+    }
+
+    /** Doanh thu từng tháng trong `months` tháng kết thúc ở tháng của `through`, từ cũ tới mới. Ngày trong kết quả là ngày đầu tháng. */
+    fun monthlyRevenues(months: Int, through: LocalDate): List<Pair<LocalDate, Int>> {
+        if (months <= 0) return emptyList()
+        val last = monthStart(through)
+        val targets = (months - 1 downTo 0).map { last.minusMonths(it.toLong()) }
+        val earliest = targets.first()
+        val end = last.plusMonths(1)
+        val totals = HashMap<LocalDate, Int>()
+        for (c in customers) for (it in c.items) {
+            val d = Clock.day(it.ts)
+            if (d >= earliest && d < end) {
+                val m = monthStart(d)
+                totals[m] = (totals[m] ?: 0) + it.lineTotal
+            }
+        }
+        return targets.map { it to (totals[it] ?: 0) }
+    }
+
+    /** Tháng đầu tiên có món chốt; null khi chưa bán gì. */
+    val firstSaleMonth: LocalDate?
+        get() = customers.mapNotNull { c -> c.items.minOfOrNull { it.ts } }.minOrNull()?.let { monthStart(Clock.day(it)) }
+
+    /**
+     * Số liệu một khoảng ngày [start, end): tổng tiền, số đơn, số khách, khách mua nhiều nhất.
+     * Đơn đếm như tab Đơn hàng: các món cùng groupId của 1 khách (dữ liệu cũ: cùng ngày) là 1 đơn.
+     */
+    fun salesSummary(start: LocalDate, end: LocalDate): SalesSummary {
+        var revenue = 0
+        var orders = 0
+        var count = 0
+        var newCustomers = 0
+        val days = HashSet<LocalDate>()
+        val top = mutableListOf<SalesSummary.TopCustomer>()
+        for (c in customers) {
+            val its = c.items.filter { val d = Clock.day(it.ts); d >= start && d < end }
+            if (its.isEmpty()) continue
+            val total = its.sumOf { it.lineTotal }
+            val n = its.map { it.groupId ?: "day-${Clock.startOfDay(Clock.day(it.ts)) / 1000}" }.toSet().size
+            revenue += total
+            orders += n
+            count += 1
+            if (c.items.isNotEmpty()) {
+                val first = Clock.day(c.firstTs)
+                if (first >= start && first < end) newCustomers += 1
+            }
+            for (it in its) if (it.lineTotal > 0) days.add(Clock.day(it.ts))
+            top.add(SalesSummary.TopCustomer(c, total, n))
+        }
+        return SalesSummary(revenue, orders, count, newCustomers, days.size, top.sortedByDescending { it.total })
+    }
+
+    // MARK: - Thùng rác
+
+    /** Cất bản sao các món sắp xoá (cùng thông tin khách lúc đó) vào Thùng rác. */
+    private fun putInTrash(customer: Customer, itemIds: Set<String>, kind: String, dropDraft: Boolean = false) {
+        var items = customer.items.filter { itemIds.contains(it.id) }
+        if (items.isEmpty()) return
+        if (dropDraft) {
+            items = items.map { it ->
+                val s = it.ship ?: return@map it
+                it.copy(ship = s.copy(draftCode = null, draftAt = null, draftHash = null, draftAccount = null, draftError = null, draftErrorAt = null))
+            }
+        }
+        // Món đã có trong Thùng rác (xoá lại sau khi khôi phục) thì chỉ giữ bản mới nhất.
+        dropFromTrash(itemIds)
+        trash = listOf(TrashEntry(UUID.randomUUID().toString().uppercase(), Clock.now, kind, customer.copy(items = items))) + trash
+        pruneTrash()
+    }
+
+    /** Bỏ các món này khỏi Thùng rác (đã hoàn tác hoặc khôi phục cách khác). */
+    private fun dropFromTrash(itemIds: Set<String>) {
+        if (itemIds.isEmpty() || trash.none { e -> e.items.any { itemIds.contains(it.id) } }) return
+        trash = trash.map { e -> e.copy(customer = e.customer.copy(items = e.items.filter { !itemIds.contains(it.id) })) }
+            .filter { it.items.isNotEmpty() }
+    }
+
+    private fun pruneTrash() {
+        val cutoff = Clock.now - TRASH_DAYS * 86_400_000L
+        var next = trash.filter { it.deletedAt >= cutoff }
+        if (next.size > TRASH_LIMIT) next = next.take(TRASH_LIMIT)
+        if (next.size != trash.size) trash = next
+    }
+
+    /** Số ngày còn lại trước khi mục tự bị bỏ khỏi Thùng rác (ít nhất 1). */
+    fun trashDaysLeft(e: TrashEntry): Int {
+        val left = e.deletedAt + TRASH_DAYS * 86_400_000L - Clock.now
+        return maxOf(1, Math.ceil(left / 86_400_000.0).toInt())
+    }
+
+    /**
+     * Trả các món của mục về đúng khách và đúng đơn cũ, rồi bỏ mục khỏi Thùng rác.
+     * Trả về số món đã trả lại (món đã có lại trong đơn thì bỏ qua).
+     */
+    fun restoreFromTrash(entryId: String): Int {
+        val entry = trash.firstOrNull { it.id == entryId } ?: return 0
+        trash = trash.filter { it.id != entryId }
+        val ids = entry.items.map { it.id }.toSet()
+        // Còn nằm trong danh sách xoá chưa gửi thì server sẽ bỏ các món này đi, nên rút ra trước.
+        syncState = syncState.copy(deletedItems = syncState.deletedItems - ids)
+        var restored: Int
+        val idx = customers.indexOfFirst { it.id == entry.customer.id }
+        if (idx >= 0) {
+            val have = customers[idx].items.map { it.id }.toSet()
+            val back = entry.items.filter { !have.contains(it.id) }
+            val groups = back.mapNotNull { it.groupId }.toSet()
+            // Món về lại đơn đang có món khác: tiền thu hộ nhập tay là của gói hàng cũ, tính lại như khi đổi món.
+            val joinsOpenOrder = customers[idx].items.any { it.groupId != null && groups.contains(it.groupId) }
+            editCustomers { l -> l[idx] = l[idx].copy(items = l[idx].items + back) }
+            restored = back.size
+            if (joinsOpenOrder && restored > 0) clearManualCod(entry.customer.id)
+        } else {
+            editCustomers { it.add(entry.customer) }
+            restored = entry.items.size
+        }
+        touchCustomer(entry.customer.id)
+        save()
+        return restored
+    }
+
+    /** Xoá hẳn một mục khỏi Thùng rác. */
+    fun deleteFromTrash(entryId: String) {
+        trash = trash.filter { it.id != entryId }
+        save()
+    }
+
+    fun emptyTrash() {
+        if (trash.isEmpty()) return
+        trash = emptyList()
+        save()
+    }
 
     // MARK: - Tài khoản TikTok
 
@@ -879,6 +1165,8 @@ class Store(private val directory: File, account: String?) {
         snap.keywords?.let { keywords = it }
         syncState = snap.sync ?: SyncState()
         knownCommentIds = snap.comments.mapTo(HashSet()) { it.id }
+        trash = snap.trash ?: emptyList()
+        pruneTrash()
     }
 
     private fun quarantine(f: File) {
@@ -903,7 +1191,7 @@ class Store(private val directory: File, account: String?) {
         main.removeCallbacks(saveRunnable)
         if (saveBlocked) return
         val f = fileUrl ?: return
-        val snap = LocalSnapshot(comments, customers, sessions, accounts, activeAccountId, keywords, syncState)
+        val snap = LocalSnapshot(comments, customers, sessions, accounts, activeAccountId, keywords, syncState, trash)
         writer.execute {
             try {
                 val data = AppJson.encodeToString(LocalSnapshot.serializer(), snap)
@@ -930,6 +1218,18 @@ class Store(private val directory: File, account: String?) {
 
     companion object {
         val DEFAULT_KEYWORDS = listOf("chốt", "lấy")
+        /** Đơn, món đã xoá được giữ chừng này ngày rồi tự bỏ. */
+        const val TRASH_DAYS = 30
+        /** Giữ tối đa chừng này lần xoá, để file dữ liệu không phình ra. */
+        const val TRASH_LIMIT = 500
+        /** Đầu `groupId` của đơn gộp từ Hồ sơ khách: Lịch sử mua hàng hiện một dòng "30/11 + 1/12" có nhãn Đã gộp. */
+        const val MERGE_PREFIX = "merge-"
+
+        /**
+         * Đơn còn gộp / tách được: chưa gửi đi, chưa có vận đơn, không đang chờ kết quả tạo vận đơn
+         * (cùng điều kiện nhận món chốt thêm của `openGroupId`).
+         */
+        fun canRegroup(o: Order): Boolean = Vtp.state(o).isPending && o.ship?.vtpCode.isNullOrEmpty() && !VtpTrack.unknown(o)
         /** Trên máy giữ chừng này bình luận mới nhất; toàn bộ lịch sử nằm trên server. */
         const val COMMENT_LIMIT = 5000
         private const val FILE_NAME = "chotlive.json"

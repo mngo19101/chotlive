@@ -3,6 +3,14 @@
 package com.chotlive.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import com.chotlive.app.net.VtpParsedAddress
+import com.chotlive.app.net.vtpParseAddress
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +58,42 @@ fun AddressEditScreen(customerId: String) {
         })
     }
     val canSave = listOf(address.phone, address.receiver, address.street, address.region).all { it.isNotBlank() }
+    // Chữ shop dán, giữ nguyên trong ô để dò lại (không lưu vào địa chỉ).
+    var pasted by remember { mutableStateOf("") }
+    var paste by remember { mutableStateOf<PasteState>(PasteState.Idle) }
+    // Chữ đã hỏi Viettel Post, để không hỏi lại cùng một đoạn.
+    var askedText by remember { mutableStateOf("") }
+    // Bấm "Dán": hỏi ngay; gõ tay: chờ shop ngừng gõ một chút.
+    var askNow by remember { mutableStateOf(false) }
+    LaunchedEffect(pasted) {
+        val text = pasted.trim()
+        if (text == askedText) return@LaunchedEffect
+        if (text.isEmpty()) {
+            askedText = ""
+            paste = PasteState.Idle
+            return@LaunchedEffect
+        }
+        if (!askNow) delay(700)
+        askNow = false
+        askedText = text
+        // Chưa kết nối Viettel Post thì máy chủ trả lời "Chưa kết nối Viettel Post", hiện ngay dưới ô.
+        paste = PasteState.Loading
+        val (err, res) = app.client.vtpParseAddress(text)
+        if (text != pasted.trim()) return@LaunchedEffect
+        if (res != null) {
+            paste = PasteState.Done(res)
+            // Điền theo đúng câu trả lời của Viettel Post. Không hiểu thì xoá khu vực cũ để shop chọn lại, không đoán.
+            address = address.copy(
+                phone = res.phone.ifEmpty { address.phone },
+                street = res.street.ifEmpty { address.street },
+                region = if (res.status == "ok") res.region else "",
+            )
+        } else {
+            // Lỗi mạng/máy chủ: bấm "Dán lại" với cùng đoạn chữ thì được hỏi lại.
+            askedText = ""
+            paste = PasteState.Failed(err ?: "Không hỏi được Viettel Post")
+        }
+    }
 
     SubPage("Sửa địa chỉ", customer?.let { "${it.nickname} · @${it.uniqueId}" }, headerBottom = 20f) {
         Column(
@@ -61,6 +105,18 @@ fun AddressEditScreen(customerId: String) {
                 AddressField("Họ tên", address.receiver) { address = address.copy(receiver = it) }
             }
             AddressSection(IconName.PIN, "Địa chỉ nhận hàng") {
+                PasteAddressBox(pasted, paste,
+                    onType = { askNow = false; pasted = it },
+                    onPaste = { t ->
+                        if (t.trim() == pasted.trim()) askedText = ""
+                        askNow = true
+                        // Cùng đoạn chữ: LaunchedEffect không chạy lại, nên đổi tạm để hỏi lại.
+                        pasted = if (t == pasted) "$t " else t
+                    },
+                    onAcceptGuess = { r ->
+                        paste = PasteState.Done(r.copy(status = "ok", region = r.guessRegion), accepted = true)
+                        address = address.copy(region = r.guessRegion)
+                    })
                 AddressField("Địa chỉ", address.street) { address = address.copy(street = it) }
                 Column(verticalArrangement = Arrangement.spacedBy(6.4.dp)) {
                     RequiredLabel("Phường / Quận / Tỉnh")
@@ -122,6 +178,83 @@ fun AddressEditScreen(customerId: String) {
                 }
             }
         }
+    }
+}
+
+private sealed interface PasteState {
+    data object Idle : PasteState
+    data object Loading : PasteState
+    data class Done(val r: VtpParsedAddress, val accepted: Boolean = false) : PasteState
+    data class Failed(val message: String) : PasteState
+}
+
+/** Ô dán cao 2 dòng: dán xong chữ vẫn nằm nguyên để dò; xanh khi Viettel Post hiểu, đỏ khi không. */
+@Composable
+private fun PasteAddressBox(
+    pasted: String,
+    state: PasteState,
+    onType: (String) -> Unit,
+    onPaste: (String) -> Unit,
+    onAcceptGuess: (VtpParsedAddress) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val ok = state is PasteState.Done && state.r.status == "ok"
+    val bad = (state is PasteState.Done && state.r.status != "ok") || state is PasteState.Failed
+    val fill = if (ok) C.greenSoft else if (bad) C.redSoft else C.field
+    val border = if (ok) C.green.copy(alpha = 0.55f) else if (bad) C.red.copy(alpha = 0.5f) else if (state == PasteState.Loading) C.orange else C.line
+    Column(verticalArrangement = Arrangement.spacedBy(6.4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { T("Dán địa chỉ khách gửi", 13f, BV.SEMIBOLD, C.muted) }
+            Box(Modifier.height(30.dp).capsule(if (pasted.isEmpty()) C.orangeDeep else C.card, if (pasted.isEmpty()) null else C.line).tap {
+                val t = clipboard.getText()?.text
+                if (!t.isNullOrBlank()) onPaste(t)
+            }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                T(if (pasted.isEmpty()) "Dán" else "Dán lại", 13f, BV.BOLD, if (pasted.isEmpty()) Color.White else C.ink)
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min = 62.dp).clip(rounded(14f)).background(fill).border(1.5.dp, border, rounded(14f))
+            .padding(horizontal = 13.dp, vertical = 9.dp)) {
+            PlainField(pasted, onType, "Dán nguyên tin nhắn của khách, Viettel Post sẽ tự tìm phường / tỉnh", 15f, BV.MEDIUM,
+                Modifier.fillMaxWidth(), singleLine = false, maxLines = 4)
+        }
+        when (state) {
+            PasteState.Idle -> {}
+            PasteState.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                CircularProgressIndicator(Modifier.size(14.dp), C.muted, 2.dp)
+                T("Viettel Post đang đọc địa chỉ…", 12.8f, BV.BOLD, C.muted)
+            }
+            is PasteState.Done -> if (state.r.status == "ok") {
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    StatusDot(IconName.CHECK, C.green)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        T(if (state.accepted) "Đã dùng kết quả Viettel Post: ${state.r.place}" else "Viettel Post hiểu: ${state.r.place}", 12.8f, BV.BOLD, C.green)
+                        if (state.r.newPlace.isNotEmpty()) T("Nay thuộc ${state.r.newPlace}", 12f, BV.MEDIUM, C.muted)
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    StatusDot(null, C.red)
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        T(state.r.message.ifEmpty { "Viettel Post chưa nhận ra phường / tỉnh" }, 12.8f, BV.BOLD, C.red)
+                        if (state.r.status == "guess" && state.r.guessRegion.isNotEmpty()) {
+                            Box(Modifier.height(30.dp).capsule(C.card, C.line).tap { onAcceptGuess(state.r) }.padding(horizontal = 13.dp),
+                                contentAlignment = Alignment.Center) { T("Dùng kết quả này", 13f, BV.BOLD, C.ink) }
+                        }
+                    }
+                }
+            }
+            is PasteState.Failed -> Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                StatusDot(null, C.red)
+                T(state.message, 12.8f, BV.BOLD, C.red)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusDot(icon: IconName?, color: Color) {
+    Box(Modifier.size(18.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        if (icon != null) Icon(icon, 10f, 3f, Color.White) else T("!", 11f, BV.HEAVY, Color.White)
     }
 }
 

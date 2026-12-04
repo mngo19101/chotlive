@@ -10,7 +10,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.chotlive.app.ui.RootView
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.chotlive.app.net.VtpDraftWatcher
 
 class MainActivity : ComponentActivity() {
     private val app: ChotLiveApp get() = application as ChotLiveApp
@@ -58,12 +61,28 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         app.client.checkSocket()
         // Làm mới phiên đẩy nháp Viettel Post của mọi tài khoản trên máy.
-        app.scope.launch { app.vtpDrafts.refreshAll() }
+        app.scope.launch {
+            app.vtpDrafts.refreshAll()
+            // Nháp bị xoá trên Viettel Post: Viettel Post không báo, app tự hỏi lại.
+            VtpDraftWatcher.check(app.store, app.vtpDrafts)
+        }
         app.printer.refreshStatus()
+        // Kiểm tra lại vài phút một lần khi app đang mở.
+        watchJob?.cancel()
+        watchJob = app.scope.launch {
+            while (true) {
+                delay(180_000)
+                VtpDraftWatcher.check(app.store, app.vtpDrafts)
+            }
+        }
     }
+
+    private var watchJob: Job? = null
 
     override fun onPause() {
         super.onPause()
+        watchJob?.cancel()
+        watchJob = null
         app.store.save()
     }
 

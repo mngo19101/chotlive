@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.chotlive.app.data.AppJson
+import com.chotlive.app.model.Vtp
+import com.chotlive.app.model.VtpDraftBody
+import com.chotlive.app.model.VtpExtras
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -435,6 +438,60 @@ class VtpDraftClient(
         return VtpDraftPlace(p, d, w, VtpJ.str(j["formattedAddress"]) ?: address, VtpJ.double(j["confidence"]) ?: 0.0)
     }
 
+    /**
+     * Tổng cước theo giá của tài khoản này (có ưu đãi riêng), hỏi như trang tạo đơn viettelpost.vn.
+     * Không tạo gì trên Viettel Post. Kiểu đơn 12 bị từ chối thì thử lại kiểu 1 của trang cũ.
+     */
+    suspend fun webPrice(g: Vtp.Group, kho: VtpDraftKho, place: VtpDraftPlace, service: String): Int {
+        var failure: VtpDraftError = VtpDraftError.Server("Viettel Post không báo cước")
+        for (type in listOf(12, 1)) {
+            val body = VtpDraftBody.priceBody(g, kho, place, service, type)
+            val r = authed("/api/tmdt/getPriceWithExchangeWeightForWeb") { body }
+            val res = VtpDraftBody.parsePrice(r.json)
+            val fee = res.getOrNull()
+            if (fee != null) {
+                note("Cước theo tài khoản: ${fee}đ", "", true)
+                return fee
+            }
+            val snippet = VtpMask.text(r.text.take(160))
+            failure = VtpDraftError.Server("${res.exceptionOrNull()?.message ?: "Không đọc được cước"} (kiểu $type, HTTP ${r.status}): $snippet")
+        }
+        note("Cước theo tài khoản", failure.message ?: "", false)
+        throw failure
+    }
+
+    /**
+     * Ghi chú mẫu của tài khoản (quản lý ở Cài đặt tài khoản → Quản lý ghi chú trên viettelpost.vn),
+     * như nút "Ghi chú mẫu" của trang tạo đơn. `second` là các mẫu bật "Mặc định chọn".
+     */
+    suspend fun noteTemplates(): Pair<List<String>, List<String>> {
+        val r = authed("/api/user-notes/v1", "GET") { JsonObject(emptyMap()) }
+        val parsed = VtpExtras.parseTemplates(r.json)
+            ?: throw VtpDraftError.Server(VtpJ.str(VtpJ.obj(r.json)?.get("message")) ?: "Không đọc được ghi chú mẫu (HTTP ${r.status})")
+        note("Ghi chú mẫu: ${parsed.first.size}", parsed.first.joinToString(" | "), true)
+        return parsed
+    }
+
+    /**
+     * Tra một mã nháp trên Viettel Post, như trang web mở chi tiết đơn (GET getOrderDetailForWeb).
+     * Viettel Post không gửi tin gì khi nháp bị xoá, nên app phải tự hỏi.
+     */
+    suspend fun lookupDraft(code: String): VtpDraftLookup {
+        val c = code.trim()
+        if (c.isEmpty()) return VtpDraftLookup.Unknown("Thiếu mã nháp")
+        val q = java.net.URLEncoder.encode(c, "UTF-8")
+        val r = authed("/api/setting/getOrderDetailForWeb?OrderNumber=$q", "GET") { JsonObject(emptyMap()) }
+        val result = VtpDraftLookup.parse(r.status, r.json, r.text, c, lookupSeesDrafts)
+        if (result == VtpDraftLookup.Draft && !lookupSeesDrafts) lookupSeesDrafts = true
+        note("Kiểm tra nháp $c: ${result.label}", r.text, result !is VtpDraftLookup.Unknown)
+        return result
+    }
+
+    /** Đã từng tra ra một nháp còn sống bằng tài khoản này: khi đó trả rỗng mới đáng tin là "không còn". */
+    var lookupSeesDrafts: Boolean
+        get() = prefs.bool(dkey("lookupSeesDrafts"))
+        set(v) = prefs.setBool(dkey("lookupSeesDrafts"), v)
+
     /** Lưu một đơn nháp; trả mã nháp (ORDER_NUMBER) Viettel Post cấp. */
     suspend fun insertDraft(body: JsonObject): String {
         val b = JsonObject(body + ("deviceId" to kotlinx.serialization.json.JsonPrimitive(deviceId)))
@@ -481,21 +538,21 @@ class VtpDraftClient(
     private suspend fun post(url: String, body: JsonElement, headers: Map<String, String> = emptyMap()): VtpDraftReply =
         VtpDraftHttp.send(transport, url, body, headers + ("Content-Type" to "application/json"))
 
-    /** POST tới api.viettelpost.vn kèm token + deviceId + DPoP. Viettel Post đòi nonce thì gửi lại một lần. */
-    private suspend fun api(path: String, body: JsonElement, tk: String?, extra: Map<String, String> = emptyMap(),
-                            retried: Boolean = false): VtpDraftReply {
+    /** Gửi tới api.viettelpost.vn kèm token + deviceId + DPoP. Viettel Post đòi nonce thì gửi lại một lần. */
+    private suspend fun api(path: String, body: JsonElement?, tk: String?, extra: Map<String, String> = emptyMap(),
+                            method: String = "POST", retried: Boolean = false): VtpDraftReply {
         val url = Endpoint.API + path
         val h = HashMap<String, String>()
-        h["Content-Type"] = "application/json"
+        if (method == "GET") h[VtpDraftHttp.METHOD] = "GET" else h["Content-Type"] = "application/json"
         h["deviceId"] = deviceId
-        h["X-Token"] = VtpDpop.proof(key, "POST", url, tk, nonce)
+        h["X-Token"] = VtpDpop.proof(key, method, url, tk, nonce)
         if (!tk.isNullOrEmpty()) h["token"] = tk
         h.putAll(extra)
         val r = VtpDraftHttp.send(transport, url, body, h)
         if (!r.nonce.isNullOrEmpty()) nonce = r.nonce
         val mk = VtpJ.str(VtpJ.obj(r.json)?.get("messageKey")) ?: ""
         if (!retried && r.nonce != null && (mk == "USE_DPOP_NONCE" || r.status == 401)) {
-            return api(path, body, tk, extra, true)
+            return api(path, body, tk, extra, method, true)
         }
         return r
     }
@@ -503,14 +560,14 @@ class VtpDraftClient(
     private fun expired(r: VtpDraftReply) = VtpJ.str(VtpJ.obj(r.json)?.get("messageKey")) == "EXPIRED_TOKEN" || r.status == 401
 
     /** Lệnh cần đăng nhập: làm mới trước nếu sắp hết hạn; Viettel Post báo hết hạn thì làm mới rồi gửi lại một lần. */
-    private suspend fun authed(path: String, body: () -> JsonElement): VtpDraftReply {
+    private suspend fun authed(path: String, method: String = "POST", body: () -> JsonElement): VtpDraftReply {
         ensureFresh()
         val tk = token ?: throw VtpDraftError.NotLoggedIn
-        var r = api(path, body(), tk)
+        var r = api(path, if (method == "GET") null else body(), tk, method = method)
         if (expired(r)) {
             note("Phiên hết hạn, làm mới rồi gửi lại", "", false)
             refresh()
-            r = api(path, body(), token)
+            r = api(path, if (method == "GET") null else body(), token, method = method)
             if (expired(r)) {
                 sessionExpired = true
                 throw VtpDraftError.SessionExpired
