@@ -465,18 +465,26 @@ struct OrderDetailView: View {
             if let o = order { ShipBadge(order: o) }
         }) {
             if let o = order {
-                ScrollView(showsIndicators: false) {
-                    let others = Vtp.state(o).isPending
-                        ? Vtp.pendingOrders(of: o.customer.id, in: store.allOrders()).filter { $0.id != o.id } : []
-                    VStack(spacing: Metrics.gap) {
-                        customerCard(o)
-                        // Đơn còn gom chung với đơn khác: số thu hộ sửa tay là của cả nhóm, hiện ở thẻ gom.
-                        productsCard(o, showCod: VtpTrack.code(o) != nil || others.isEmpty)
-                        VtpOrderBox(order: o)
-                        if !others.isEmpty { gomCard(o, others) }
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        let others = Vtp.state(o).isPending
+                            ? Vtp.pendingOrders(of: o.customer.id, in: store.allOrders()).filter { $0.id != o.id } : []
+                        VStack(spacing: Metrics.gap) {
+                            customerCard(o)
+                            // Đơn còn gom chung với đơn khác: số thu hộ sửa tay là của cả nhóm, hiện ở thẻ gom.
+                            productsCard(o, showCod: VtpTrack.code(o) != nil || others.isEmpty)
+                            VtpOrderBox(order: o).id("vtpBox")
+                            if !others.isEmpty { gomCard(o, others) }
+                        }
+                        .padding(.horizontal, Metrics.gutter)
+                        .padding(.bottom, 12)
                     }
-                    .padding(.horizontal, Metrics.gutter)
-                    .padding(.bottom, 12)
+                    #if DEBUG
+                    .onAppear {
+                        guard Demo.scrollToVtpBox else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { proxy.scrollTo("vtpBox", anchor: .top) }
+                    }
+                    #endif
                 }
                 actions(o)
             } else {

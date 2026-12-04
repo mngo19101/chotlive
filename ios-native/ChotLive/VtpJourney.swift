@@ -425,6 +425,9 @@ struct VtpJourneySection: View {
     }
 
     private func load() async {
+        #if DEBUG
+        if Demo.isActive { events = Demo.events(code); loaded = true; return }
+        #endif
         let r = await client.vtpEvents(code)
         if r.error == nil || events.isEmpty {
             events = r.events

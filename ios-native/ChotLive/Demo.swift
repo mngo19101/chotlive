@@ -24,7 +24,9 @@ enum Demo {
         if screen == "login" || screen == "register" { return } // chưa đăng nhập, hiện màn đăng nhập thật
         Clock.fixed = date(10, 25, 20, 55)
         store.persistEnabled = false
-        seed(store: store, fillToday: !["customers", "customerDetail"].contains(screen))
+        let tracking = screen.hasPrefix("vtpTrack")
+        seed(store: store, fillToday: !["customers", "customerDetail"].contains(screen) && !tracking)
+        if tracking { seedTracking(store: store) }
         client.liveState = screen == "liveNew" ? "idle" : "connected"
         client.liveUsername = "shophoahong.live"
         client.loggedIn = true
@@ -109,8 +111,80 @@ enum Demo {
         case "vtpDraft":
             ui.tab = .me
             ui.push(.vtpDraft)
+        // Hành trình vận đơn Viettel Post: thẻ Đang giao, chi tiết đơn (đầu trang, cuộn tới ô Viettel Post), bảng giải nghĩa.
+        case "vtpTrack":
+            ui.tab = .orders
+            ui.ordersFilter = 4
+        case "vtpTrackDetail", "vtpTrackBox":
+            ui.tab = .orders
+            ui.push(.order("minhthu.hn|vt1"))
+        case "vtpTrackGlossary":
+            ui.tab = .orders
+            ui.push(.order("minhthu.hn|vt1"))
+            ui.present(dim: AppSheet.dim) { VtpGlossarySheet() }
         default: break
         }
+    }
+
+    /// Cuộn chi tiết đơn tới ô Viettel Post khi chụp màn vtpTrackBox.
+    static var scrollToVtpBox: Bool { screen == "vtpTrackBox" }
+
+    private static func ms(_ day: Int, _ h: Int, _ m: Int) -> Double { date(10, day, h, m).timeIntervalSince1970 * 1000 }
+
+    /// Hành trình mẫu của đơn Minh Thư (mới nhất trước, như máy chủ trả).
+    static func events(_ code: String) -> [VtpEvent] {
+        guard code == "158884054041" else { return [] }
+        return [
+            VtpEvent(at: ms(25, 18, 42), status: 500, statusName: "Giao bưu tá đi phát", location: "Bưu cục Ba Đình - Hà Nội",
+                     employee: "Trần Văn Bình", phone: "0905123812"),
+            VtpEvent(at: ms(25, 6, 15), status: 400, statusName: "Nhận bảng kê đến", location: "Bưu cục Ba Đình - Hà Nội"),
+            VtpEvent(at: ms(24, 22, 30), status: 300, statusName: "Đóng bảng kê đi", location: "Trung tâm khai thác Hà Nội"),
+            VtpEvent(at: ms(24, 20, 10), status: 300, statusName: "Đóng bảng kê đi", location: "Trung tâm khai thác Đà Nẵng"),
+            VtpEvent(at: ms(24, 16, 5), status: 400, statusName: "Nhận bảng kê đến", location: "Trung tâm khai thác Đà Nẵng"),
+            VtpEvent(at: ms(24, 11, 20), status: 300, statusName: "Đóng bảng kê đi", location: "Bưu cục Hải Châu - Đà Nẵng"),
+            VtpEvent(at: ms(24, 9, 40), status: 200, statusName: "Nhận từ bưu tá - Bưu cục gốc", location: "Bưu cục Hải Châu - Đà Nẵng"),
+            VtpEvent(at: ms(24, 8, 55), status: 104, statusName: "Giao bưu tá đi nhận", location: "Bưu cục Hải Châu - Đà Nẵng",
+                     employee: "Lê Thị Hạnh", phone: "0912345678"),
+        ]
+    }
+
+    /// Sáu đơn Đang giao ở các chặng khác nhau, có mã vận đơn Viettel Post.
+    private static func seedTracking(store: Store) {
+        func shipped(_ handle: String, _ name: String, _ group: String, _ price: Int, _ h: Int, code: String,
+                     status: Int, statusName: String, at: Double, kind: String = "moving", location: String? = nil,
+                     courier: String? = nil, phone: String? = nil, courierStatus: Int? = nil, note: String? = nil,
+                     address: DeliveryAddress? = nil) -> Customer {
+            var s = ShipInfo(state: "exported", pay: "cod")
+            s.vtpCode = code; s.vtpFee = 32_000; s.vtpCod = price; s.vtpGoods = price
+            s.vtpStatus = status; s.vtpStatusName = statusName; s.vtpStatusAt = at; s.vtpKind = kind
+            s.vtpLocation = location; s.vtpCourier = courier; s.vtpCourierPhone = phone; s.vtpCourierStatus = courierStatus
+            s.vtpNote = note; s.exportedAt = ms(24, 8, 20)
+            var it = OrderItem(id: group + "-1", comment: "Mã \(price / 1000) chốt ạ", price: price, ts: date(10, 25, h, 10),
+                               printed: true, delivered: false, shipping: true, sessionId: "s-toi", groupId: group,
+                               code: "\(price / 1000)")
+            it.ship = s
+            return customer(handle, name, [it], address: address)
+        }
+        store.customers.insert(contentsOf: [
+            shipped("minhthu.hn", "Minh Thư", "vt1", 450_000, 19, code: "158884054041", status: 500,
+                    statusName: "Giao bưu tá đi phát", at: ms(25, 18, 42), location: "Bưu cục Ba Đình - Hà Nội",
+                    courier: "Trần Văn Bình", phone: "0905123812", courierStatus: 500,
+                    address: DeliveryAddress(receiver: "Minh Thư", phone: "0987 654 321", street: "12 Phan Đình Phùng",
+                                             region: "Phường Ba Đình, TP. Hà Nội", note: "Gọi trước khi giao")),
+            shipped("thuha.store", "Thu Hà", "vt2", 320_000, 18, code: "158884054107", status: 300,
+                    statusName: "Đóng bảng kê đi", at: ms(25, 16, 5), location: "Trung tâm khai thác Đà Nẵng"),
+            shipped("quynh.ng", "Quỳnh Nguyễn", "vt3", 280_000, 17, code: "158884054215", status: 104,
+                    statusName: "Giao bưu tá đi nhận", at: ms(25, 15, 30), location: "Bưu cục Hải Châu - Đà Nẵng",
+                    courier: "Lê Thị Hạnh", phone: "0912345678", courierStatus: 104),
+            shipped("anhthu.dn", "Anh Thư", "vt4", 390_000, 16, code: "158884053988", status: 506,
+                    statusName: "Khách vắng nhà", at: ms(25, 11, 20), kind: "attention", location: "Bưu cục Sơn Trà - Đà Nẵng",
+                    courier: "Nguyễn Hữu Phước", phone: "0935777210", courierStatus: 500,
+                    note: "Gọi 2 lần không nghe máy, hẹn giao lại ngày mai"),
+            shipped("hoaivy.97", "Hoài Vy", "vt5", 210_000, 15, code: "158884053874", status: 400,
+                    statusName: "Nhận bảng kê đến", at: ms(25, 9, 45), location: "Bưu cục Thủ Đức - TP. Hồ Chí Minh"),
+            shipped("baongoc", "Bảo Ngọc", "vt6", 260_000, 14, code: "158884053702", status: 200,
+                    statusName: "Nhận từ bưu tá - Bưu cục gốc", at: ms(25, 8, 50), location: "Bưu cục Hải Châu - Đà Nẵng"),
+        ], at: 0)
     }
 
     private static func item(_ id: String, _ code: String, _ price: Int, _ ts: Date, group: String,
