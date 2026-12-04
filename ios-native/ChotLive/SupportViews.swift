@@ -68,6 +68,9 @@ final class SupportNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func requestPermission() {
+        #if DEBUG
+        if Demo.isActive { return } // khung xin quyền che màn khi chụp ảnh demo
+        #endif
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
