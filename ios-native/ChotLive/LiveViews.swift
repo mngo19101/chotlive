@@ -44,9 +44,17 @@ struct LiveView: View {
                             .multilineTextAlignment(.center)
                             .padding(.top, 24)
                     }
-                    VStack(spacing: 28) {
-                        ForEach(sessions) { s in
-                            Button { ui.push(.session(s.id)) } label: { sessionRow(s) }.buttonStyle(.plain)
+                    if filter.isSingleDay {
+                        sessionRows(sessions)
+                    } else {
+                        // Nhiều ngày: mỗi ngày một tiêu đề, để biết phiên nào thuộc ngày nào.
+                        VStack(spacing: 34) {
+                            ForEach(sessionDays) { group in
+                                VStack(spacing: 12) {
+                                    dayHeader(group.day, group.sessions)
+                                    sessionRows(group.sessions)
+                                }
+                            }
                         }
                     }
                 }
@@ -118,6 +126,52 @@ struct LiveView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 44)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.field))
+    }
+
+    /// Các phiên gom theo ngày bắt đầu, giữ thứ tự mới nhất trước. Phiên qua nửa đêm tính vào ngày bắt đầu.
+    private struct SessionDay: Identifiable {
+        let day: Date
+        var sessions: [LiveSession]
+        var id: Date { day }
+    }
+
+    private var sessionDays: [SessionDay] {
+        let cal = Calendar.current
+        var groups: [SessionDay] = []
+        for s in sessions {
+            let day = cal.startOfDay(for: s.start)
+            if let last = groups.indices.last, groups[last].day == day {
+                groups[last].sessions.append(s)
+            } else {
+                groups.append(SessionDay(day: day, sessions: [s]))
+            }
+        }
+        return groups
+    }
+
+    private func sessionRows(_ list: [LiveSession]) -> some View {
+        VStack(spacing: 28) {
+            ForEach(list) { s in
+                Button { ui.push(.session(s.id)) } label: { sessionRow(s) }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// "Hôm nay  Thứ Sáu, 4/12 ········ 1 phiên · 17 đơn". Ngày khác năm nay thì ghi cả năm.
+    private func dayHeader(_ day: Date, _ list: [LiveSession]) -> some View {
+        let cal = Calendar.current
+        let sameYear = cal.component(.year, from: day) == cal.component(.year, from: Clock.now)
+        let date = sameYear ? shortDate(day) : fullDate(day)
+        let near: String? = Clock.isToday(day) ? "Hôm nay" : Clock.isYesterday(day) ? "Hôm qua" : nil
+        let name = near ?? longWeekday(day)
+        let detail = near == nil ? date : "\(longWeekday(day)), \(date)"
+        let orders = list.reduce(0) { $0 + store.sessionOrderCount($1.id) }
+        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+            T(name, 14, .heavy, Clock.isToday(day) ? Theme.accent : Theme.ink).lineLimit(1)
+            T(detail, 12.5, .semibold, Theme.muted).lineLimit(1)
+            Spacer(minLength: 6)
+            T("\(list.count) phiên · \(orders) đơn", 11.5, .semibold, Theme.muted).lineLimit(1)
+        }
     }
 
     private func sessionRow(_ s: LiveSession) -> some View {
