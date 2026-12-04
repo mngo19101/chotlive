@@ -65,8 +65,7 @@ async function api(pathname, body) {
   return { status: res.status, body: await res.json() };
 }
 
-before(async () => {
-  await new Promise((r) => fakeVtp.listen(0, '127.0.0.1', r));
+async function startServer() {
   const vtpBase = `http://127.0.0.1:${fakeVtp.address().port}`;
   server = spawn(process.execPath, ['--no-warnings', '--import', './test/fake-tiktok/register.js', 'server.js'], {
     cwd: ROOT,
@@ -79,6 +78,23 @@ before(async () => {
     } catch {}
     await sleep(40);
   }
+}
+
+async function stopServer() {
+  if (!server) return;
+  const gone = new Promise((r) => server.once('exit', r));
+  server.kill('SIGTERM');
+  await Promise.race([gone, sleep(3000)]);
+  if (server.exitCode === null && server.signalCode === null) {
+    server.kill('SIGKILL');
+    await Promise.race([gone, sleep(3000)]);
+  }
+  server = null;
+}
+
+before(async () => {
+  await new Promise((r) => fakeVtp.listen(0, '127.0.0.1', r));
+  await startServer();
   const reg = await api('/api/auth/register', { username: 'shop.vtp', password: 'mat-khau', confirmPassword: 'mat-khau' });
   token = reg.body.token;
   assert.ok(token);
@@ -87,12 +103,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (server) {
-    const gone = new Promise((r) => server.once('exit', r));
-    server.kill('SIGTERM');
-    await Promise.race([gone, sleep(3000)]);
-    if (server.exitCode === null) server.kill('SIGKILL');
-  }
+  await stopServer();
   fakeVtp.close();
   await sleep(100);
   fs.rmSync(DATA_DIR, { recursive: true, force: true });
@@ -303,6 +314,107 @@ test('adopt-draft và approve-draft giữ nguyên mã nháp, không gọi create
   const waybills = (await api('/api/vtp/waybills')).body.waybills;
   assert.equal(waybills.find((w) => w.code === 'ADOPT999888')?.source, 'draft');
   assert.equal(waybills.find((w) => w.code === 'DRAFT123456')?.source, 'draft');
+});
+
+test('nháp duyệt thẳng trên Viettel Post: webhook mang mã nháp thì đơn tự sang Đang giao', async () => {
+  const hook = await hookPath();
+  const prev = (await api('/api/state')).body;
+  const draftOrder = (id, code, extra = {}) => ({
+    id, code: 'HD_' + id, uniqueId: 'mai.tran', nickname: 'Mai', status: 'printed', ts: Date.now(), total: 80000,
+    items: [{ id: 'it_' + id, name: 'Mã 80', price: 80000, qty: 1 }],
+    ship: { state: 'ready', pay: 'cod', draftCode: code, draftHash: 'h1', draftAccount: '0900 *** 000' },
+    ...extra
+  });
+  const orders = [
+    ...(prev.state || prev).orders,
+    // Hai đơn của một khách gộp chung một nháp.
+    draftOrder('o_h1', 'HOOK777000'),
+    draftOrder('o_h2', 'HOOK777000'),
+    draftOrder('o_h3', 'HOOK777111'),
+    draftOrder('o_h4', 'HOOK777222')
+  ];
+  assert.equal((await api('/api/sync', { state: { orders, customers: [] } })).status, 200);
+  const find = async (id) => { const s = (await api('/api/state')).body; return (s.state || s).orders.find((o) => o.id === id); };
+
+  // Trạng thái âm (còn là nháp) thì chưa đụng.
+  await api(hook, { DATA: { ORDER_NUMBER: 'HOOK777000', ORDER_STATUS: -100, STATUS_NAME: 'Đơn nháp', ORDER_STATUSDATE: '04/12/2026 09:00:00' } });
+  // Nháp bị huỷ trên Viettel Post: không gắn.
+  await api(hook, { DATA: { ORDER_NUMBER: 'HOOK777111', ORDER_STATUS: 107, STATUS_NAME: 'Huỷ', ORDER_STATUSDATE: '04/12/2026 09:00:00' } });
+  await sleep(150);
+  assert.equal((await find('o_h1')).ship.state, 'ready');
+  assert.equal((await find('o_h1')).ship.vtpCode, undefined);
+  assert.equal((await find('o_h3')).ship.vtpCode, undefined);
+  assert.equal((await find('o_h3')).ship.draftCode, 'HOOK777111');
+
+  await api(hook, { DATA: { ORDER_NUMBER: 'HOOK777000', ORDER_STATUS: 100, STATUS_NAME: 'Tiếp nhận đơn hàng từ đối tác', ORDER_STATUSDATE: '04/12/2026 09:05:00', MONEY_TOTAL: 21000, MONEY_COLLECTION: 160000 } });
+  await until(async () => (await find('o_h1')).ship.vtpCode === 'HOOK777000', 'gắn mã nháp đã duyệt');
+  for (const id of ['o_h1', 'o_h2']) {
+    const o = await find(id);
+    assert.equal(o.status, 'shipping');
+    assert.equal(o.ship.state, 'exported');
+    assert.equal(o.ship.vtpCode, 'HOOK777000');
+    assert.equal(o.ship.vtpStatus, 100);
+    assert.equal(o.ship.vtpStatusName, 'Tiếp nhận đơn hàng từ đối tác');
+    assert.equal(o.ship.vtpFee, 21000);
+    assert.equal(o.ship.vtpCod, 160000);
+    assert.match(o.ship.batchId, /^vtpd_/);
+    assert.equal(o.ship.draftCode, undefined);
+  }
+  const wb = (await api('/api/vtp/waybills')).body.waybills.find((w) => w.code === 'HOOK777000');
+  // Sổ giữ nguồn đầu tiên (bản tin -100 về trước), nhưng mã không còn "unmatched".
+  assert.equal(wb.source, 'webhook');
+  assert.equal(wb.state, 'created');
+  assert.deepEqual([...wb.orderIds].sort(), ['o_h1', 'o_h2']);
+
+  // Báo tiếp thì chỉ cập nhật trạng thái như vận đơn thường.
+  await api(hook, { DATA: { ORDER_NUMBER: 'HOOK777000', ORDER_STATUS: 501, STATUS_NAME: 'Phát thành công', ORDER_STATUSDATE: '05/12/2026 10:00:00' } });
+  await until(async () => (await find('o_h1')).status === 'done', 'đã giao');
+
+  // Mã đã thuộc đơn khác thì không gắn thêm vào đơn đang mang nháp trùng mã.
+  const s2 = (await api('/api/state')).body;
+  const withDup = (s2.state || s2).orders.map((o) =>
+    o.id === 'o_h4' ? { ...o, ship: { ...o.ship, draftCode: 'VTP1' } } : o);
+  assert.equal((await api('/api/sync', { state: { orders: withDup, customers: [] } })).status, 200);
+  await api(hook, { DATA: { ORDER_NUMBER: 'VTP1', ORDER_STATUS: 200, STATUS_NAME: 'Nhận từ bưu tá', ORDER_STATUSDATE: '05/12/2026 11:00:00' } });
+  await sleep(150);
+  assert.equal((await find('o_h4')).ship.vtpCode, undefined);
+  assert.equal((await find('o_h4')).ship.state, 'ready');
+});
+
+test('webhook về trước khi máy chủ biết gắn nháp: khởi động lại thì dò sổ vận đơn, gắn bù vào đơn', async () => {
+  const hook = await hookPath();
+  // Bản tin về khi chưa đơn nào mang mã này (như các nháp duyệt trên Viettel Post trước bản sửa): sổ ghi "unmatched".
+  await api(hook, { DATA: { ORDER_NUMBER: 'LATE555000', ORDER_STATUS: 300, STATUS_NAME: 'Đóng bảng kê đi', ORDER_STATUSDATE: '04/12/2026 08:00:00' } });
+  await api(hook, { DATA: { ORDER_NUMBER: 'LATE555999', ORDER_STATUS: 107, STATUS_NAME: 'Huỷ', ORDER_STATUSDATE: '04/12/2026 08:00:00' } });
+  await until(async () => (await api('/api/vtp/waybills')).body.waybills.some((w) => w.code === 'LATE555999'), 'ghi sổ');
+  assert.equal((await api('/api/vtp/waybills')).body.waybills.find((w) => w.code === 'LATE555000').state, 'unmatched');
+
+  const prev = (await api('/api/state')).body;
+  const mk = (id, code) => ({
+    id, code: 'HD_' + id, uniqueId: 'thu.le', nickname: 'Thu', status: 'printed', ts: Date.now(), total: 50000,
+    items: [{ id: 'it_' + id, name: 'Mã 50', price: 50000, qty: 1 }],
+    ship: { state: 'ready', pay: 'cod', draftCode: code }
+  });
+  const orders = [...(prev.state || prev).orders, mk('o_late', 'LATE555000'), mk('o_late_x', 'LATE555999'), mk('o_late_n', 'LATE555777')];
+  assert.equal((await api('/api/sync', { state: { orders, customers: [] } })).status, 200);
+  await sleep(400);
+
+  await stopServer();
+  await startServer();
+  const find = async (id) => { const s = (await api('/api/state')).body; return (s.state || s).orders.find((o) => o.id === id); };
+  await until(async () => (await find('o_late'))?.ship?.vtpCode === 'LATE555000', 'gắn bù lúc khởi động');
+  const o = await find('o_late');
+  assert.equal(o.status, 'shipping');
+  assert.equal(o.ship.state, 'exported');
+  assert.equal(o.ship.vtpStatus, 300);
+  assert.equal(o.ship.vtpStatusName, 'Đóng bảng kê đi');
+  assert.equal(o.ship.draftCode, undefined);
+  assert.equal((await api('/api/vtp/waybills')).body.waybills.find((w) => w.code === 'LATE555000').state, 'created');
+  // Nháp đã huỷ, hoặc chưa có bản tin nào: để nguyên ở Chờ gửi.
+  assert.equal((await find('o_late_x')).ship.vtpCode, undefined);
+  assert.equal((await find('o_late_x')).ship.state, 'ready');
+  assert.equal((await find('o_late_n')).ship.vtpCode, undefined);
+  assert.equal((await find('o_late_n')).ship.draftCode, 'LATE555777');
 });
 
 test('xoá tài khoản thì xoá luôn kết nối Viettel Post, webhook cũ không dựng lại dữ liệu', async () => {

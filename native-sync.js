@@ -526,6 +526,10 @@ function applyNativeCustomer(state, c) {
         if (prev.exportedAt) o.ship.exportedAt = prev.exportedAt;
         if (prev.batchId) o.ship.batchId = prev.batchId;
         keepStatus = ['shipping', 'done'].includes(prevStatus) ? prevStatus : 'shipping';
+        // Nháp đã thành chính vận đơn này (duyệt trên Viettel Post): app còn giữ nhãn nháp cũ thì bỏ.
+        if (o.ship.draftCode && o.ship.draftCode === prev.vtpCode) {
+          for (const k of ['draftCode', 'draftAt', 'draftHash', 'draftAccount', 'draftError', 'draftErrorAt']) delete o.ship[k];
+        }
       } else if (prev.vtpOldCode && appCode && appCode === prev.vtpOldCode) {
         // Vận đơn vừa bị huỷ mà app còn giữ bản cũ: giữ đơn ở Chờ gửi như máy chủ.
         o.ship.state = prev.state || 'ready';

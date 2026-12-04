@@ -882,6 +882,33 @@ export function applyVtpAdopted(state, ids, { code, fee = 0, cod = null, goods =
 }
 
 /**
+ * Nháp app đã đẩy mà shop lại duyệt thẳng trên viettelpost.vn / app Viettel Post: vận đơn giữ đúng mã nháp, nên
+ * webhook về với mã đó chắc chắn là của các đơn đang mang nháp này. Gắn mã vào các đơn đó (như khi duyệt trong app),
+ * chuyển sang Đang giao rồi ghi luôn trạng thái vừa báo. Trạng thái âm (còn là nháp) hoặc đã huỷ thì bỏ qua; mã đã
+ * thuộc đơn khác hoặc đơn đang tạo vận đơn "chưa rõ" cũng không đụng. Trả về mã các đơn đã gắn.
+ */
+export function adoptApprovedDraft(state, ev, { batchId, now = Date.now() } = {}) {
+  const code = String(ev?.code || '').trim();
+  const status = Number(ev?.status) || 0;
+  if (!code || status <= 0 || vtpStatusKind(status) === 'cancelled') return [];
+  const orders = state.orders || [];
+  if (orders.some((o) => o?.ship?.vtpCode === code)) return [];
+  const ids = orders
+    .filter((o) => o?.ship?.draftCode === code && !o.ship.vtpCode && o.status !== 'cancelled' && !vtpAttemptOpen(o))
+    .map((o) => String(o.id));
+  if (!ids.length) return [];
+  const done = applyVtpAdopted(state, ids, {
+    code,
+    fee: ev.fee,
+    cod: ev.cod,
+    batchId: batchId || 'vtpd_hook' + now.toString(36),
+    now
+  });
+  applyVtpStatus(state, ev);
+  return done;
+}
+
+/**
  * Web gửi lên cả danh sách đơn, có thể là bản chụp từ trước khi máy chủ ghi mã vận đơn hoặc trạng thái
  * Viettel Post mới. Giữ các trường vận đơn theo bản của máy chủ; nếu web chưa thấy lần ghi mới nhất thì
  * giữ luôn trạng thái đơn và trạng thái gửi đi kèm, để vận đơn vừa tạo/huỷ/giao xong không bị lùi lại.

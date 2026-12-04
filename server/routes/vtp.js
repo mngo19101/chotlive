@@ -610,6 +610,33 @@ router.post('/api/vtp/resolve', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+/**
+ * Shop đẩy nháp từ app rồi lại bấm duyệt ngay trên viettelpost.vn / app Viettel Post: vận đơn mang đúng mã nháp.
+ * Webhook (hoặc sổ vận đơn lúc khởi động) báo mã đó đã chạy thì gắn vào các đơn đang giữ nháp, chuyển Đang giao.
+ * Trả về mã các đơn đã gắn.
+ */
+function adoptDraftApprovedElsewhere(userId, ev) {
+  const orders = getStateForUser(userId).orders || [];
+  if (!orders.some((o) => o?.ship?.draftCode === ev.code && !o.ship.vtpCode)) return [];
+  let adopted = [];
+  mutateState(userId, 'vtp_draft_approved', '', null, (s) => {
+    adopted = vtp.adoptApprovedDraft(s, ev);
+  });
+  if (!adopted.length) return adopted;
+  const row = sqlite.getWaybill(db, userId, ev.code);
+  vtpJournal(userId, ev.code, {
+    source: 'draft',
+    // Mã từng ghi "unmatched" (webhook về trước khi máy chủ biết nháp): nay đã có đơn.
+    state: !row || row.state === 'unmatched' ? 'created' : undefined,
+    orderIds: adopted,
+    ref: 'duyệt nháp trên Viettel Post',
+    ...(ev.cod != null && !row?.cod ? { cod: ev.cod } : {})
+  });
+  flushStates();
+  console.log(`[vtp] nháp ${ev.code} đã duyệt trên Viettel Post → ${adopted.length} đơn sang Đang giao`);
+  return adopted;
+}
+
 // Viettel Post gọi vào đây mỗi khi vận đơn đổi trạng thái. Phải trả 200 thật nhanh; gửi trùng thì bỏ qua.
 const vtpSeen = new Map();
 router.post('/api/vtp/webhook/:hookId', (req, res) => {
@@ -626,6 +653,7 @@ router.post('/api/vtp/webhook/:hookId', (req, res) => {
     try {
       const userId = found.userId;
       vtpStore.set(userId, { lastHookAt: Date.now() });
+      const adopted = adoptDraftApprovedElsewhere(userId, ev);
       const orders = getStateForUser(userId).orders || [];
       const holders = orders.filter((o) => o.ship?.vtpCode === ev.code).map((o) => String(o.id));
       const known = holders.length > 0 || orders.some((o) => o.ship?.vtpOldCode === ev.code);
@@ -638,7 +666,7 @@ router.post('/api/vtp/webhook/:hookId', (req, res) => {
         const finalState = { delivered: 'delivered', cancelled: 'cancelled', returned: 'returned' }[kind];
         const unmatched = !known && (!row || row.state === 'unmatched');
         vtpJournal(userId, ev.code, {
-          source: known ? 'legacy' : 'webhook',
+          source: adopted.length ? 'draft' : known ? 'legacy' : 'webhook',
           state: finalState || (unmatched ? 'unmatched' : row ? undefined : 'created'),
           orderIds: holders,
           status: ev.status,
@@ -676,6 +704,32 @@ export function resumeVtpAfterRestart() {
     }
     const stuck = new Set(orders.filter((o) => o?.ship?.vtpKind === 'needsCancel' && o.ship.vtpCode).map((o) => o.ship.vtpCode));
     for (const code of stuck) scheduleVtpCancelRetry(uid, code);
+    try {
+      adoptJournaledDrafts(uid, orders);
+    } catch (e) {
+      console.warn(`[vtp] ${uid}: lỗi dò nháp đã duyệt trên Viettel Post:`, e.message);
+    }
+  }
+}
+
+/** Nháp đã duyệt trên Viettel Post mà webhook về trước khi máy chủ biết gắn: dò sổ vận đơn để gắn bù. */
+function adoptJournaledDrafts(uid, orders) {
+  const codes = new Set(
+    orders.filter((o) => o?.ship?.draftCode && !o.ship.vtpCode && o.status !== 'cancelled').map((o) => o.ship.draftCode)
+  );
+  for (const code of codes) {
+    const row = sqlite.getWaybill(db, uid, code);
+    if (!row || !(Number(row.status) > 0)) continue;
+    adoptDraftApprovedElsewhere(uid, {
+      code,
+      status: Number(row.status),
+      statusName: row.statusName || '',
+      at: '',
+      note: '',
+      location: '',
+      fee: Number(row.fee) || 0,
+      cod: row.cod ?? null
+    });
   }
 }
 

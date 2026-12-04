@@ -478,6 +478,31 @@ test('nháp Viettel Post app đẩy từ máy: máy chủ lưu, gửi lại app,
   assert.equal(state.orders[0].ship.draftCode, undefined);
 });
 
+test('nháp đã duyệt trên Viettel Post thành vận đơn: app gửi bản cũ còn nhãn nháp thì không kéo về Chờ gửi, bỏ nhãn nháp', () => {
+  const state = baseState();
+  // Máy chủ đã gắn mã nháp làm mã vận đơn (webhook báo đã tiếp nhận).
+  state.orders[0].status = 'shipping';
+  state.orders[0].ship = { state: 'exported', pay: 'cod', exportedAt: 1794000000001, batchId: 'vtpd_hook1',
+    vtpCode: '158884054315', vtpStatus: 100, vtpStatusName: 'Tiếp nhận đơn hàng từ đối tác', vtpKind: 'moving' };
+  const snap = toNativeSnapshot(state);
+  const cust = snap.customers.find((c) => c.id === 'linh.nguyen');
+  const item = cust.items[0];
+  assert.equal(item.ship.vtpCode, '158884054315');
+  assert.equal(item.ship.draftCode, null, 'gửi xuống app rõ là không còn nháp');
+
+  // App chưa nhận bản mới: còn Chờ gửi với nhãn nháp cùng mã.
+  applyNativeUpdate(state, {
+    customers: [{ ...cust, items: [{ ...item, shipping: false, ship: { state: 'ready', pay: 'cod', draftCode: '158884054315',
+      draftAt: 1794000000000, draftHash: 'ab12', draftAccount: '0362 *** 627' } }] }]
+  });
+  const o = state.orders[0];
+  assert.equal(o.status, 'shipping');
+  assert.equal(o.ship.state, 'exported');
+  assert.equal(o.ship.vtpCode, '158884054315');
+  assert.equal(o.ship.draftCode, undefined);
+  assert.equal(o.ship.draftAccount, undefined);
+});
+
 test('nhãn chọn tay và Bom hàng từ app lưu ở khách, gửi lại app; app cũ không gửi thì giữ nguyên', () => {
   const st = baseState();
   const snap = toNativeSnapshot(st);
