@@ -651,6 +651,26 @@ final class VtpDraftClient: ObservableObject {
         return VtpDraftApproveResult(code: finalCode, fee: fee)
     }
 
+    /// Tra một mã nháp trên Viettel Post, như trang web mở chi tiết đơn (GET getOrderDetailForWeb).
+    /// Viettel Post không gửi tin gì khi nháp bị xoá, nên app phải tự hỏi.
+    func lookupDraft(_ code: String) async throws -> VtpDraftLookup {
+        let code = code.trimmingCharacters(in: .whitespaces)
+        guard !code.isEmpty else { return .unknown("Thiếu mã nháp") }
+        let q = code.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? code
+        let r = try await authed("/api/setting/getOrderDetailForWeb?OrderNumber=\(q)", method: "GET") { [String: Any]() }
+        let result = VtpDraftLookup.parse(status: r.status, json: r.json, text: r.text, code: code,
+                                          seesDrafts: lookupSeesDrafts)
+        if result == .draft && !lookupSeesDrafts { lookupSeesDrafts = true }
+        note("Kiểm tra nháp \(code): \(result.label)", r.text, ok: !result.isUnknown)
+        return result
+    }
+
+    /// Đã từng tra ra một nháp còn sống bằng tài khoản này: khi đó trả rỗng mới đáng tin là "không còn".
+    var lookupSeesDrafts: Bool {
+        get { defaults.bool(forKey: dkey("lookupSeesDrafts")) }
+        set { defaults.set(newValue, forKey: dkey("lookupSeesDrafts")) }
+    }
+
     private func updateOrder(_ code: String, type: Int, label: String) async throws -> [String: Any] {
         let code = code.trimmingCharacters(in: .whitespaces)
         guard !code.isEmpty else { throw VtpDraftError.server("Thiếu mã nháp") }

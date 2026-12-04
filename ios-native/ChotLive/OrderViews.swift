@@ -5,6 +5,7 @@ import SwiftUI
 struct OrdersView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var client: LiveClient
+    @EnvironmentObject var vtpDrafts: VtpDraftHub
     @EnvironmentObject var printer: PrinterManager
     @EnvironmentObject var ui: AppUI
     @State private var search = ""
@@ -41,6 +42,14 @@ struct OrdersView: View {
             .background(Theme.bg)
             .onAppear(perform: takeFilterRequest)
             .onChange(of: ui.ordersFilter) { _ in takeFilterRequest() }
+            // Mở Chờ gửi: hỏi Viettel Post các nháp còn không (nháp xoá trên Viettel Post thì đơn về Chưa đẩy).
+            .task {
+                let gone = await VtpDraftWatcher.shared.check(store: store, hub: vtpDrafts)
+                if !gone.isEmpty {
+                    let who = gone.count == 1 ? "Nháp của \(gone[0].customer)" : "\(gone.count) nháp"
+                    ui.notify("\(who) đã bị xoá trên Viettel Post, đơn về Chưa đẩy.")
+                }
+            }
         } else {
             let shown = list(every: every, scoped: scoped)
             allTabs(every: every, scoped: scoped, readyCount: groups.count, shown: shown)

@@ -189,6 +189,9 @@ enum VtpDraftBody {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Đầu lời báo trong draftError khi nháp bị xoá trên Viettel Post (để tách khỏi lỗi đẩy nháp).
+    static let goneMark = "[gone] "
+
     enum Status: Equatable {
         /// Chưa đẩy lần nào (hoặc đã bỏ nhãn).
         case notPushed
@@ -198,6 +201,8 @@ enum VtpDraftBody {
         case stale(code: String)
         /// Lần đẩy gần nhất lỗi và chưa có nháp nào.
         case failed(String)
+        /// Nháp đã đẩy bị xoá / huỷ trên Viettel Post (app tự tra ra): đơn coi như chưa đẩy.
+        case gone(String)
     }
 
     static func status(_ g: Vtp.Group, service: String) -> Status {
@@ -209,7 +214,10 @@ enum VtpDraftBody {
             if allSame { return .pushed(code: code, at: ships.compactMap { $0?.draftAt }.max()) }
             return .stale(code: code)
         }
-        if let e = ships.compactMap({ $0?.draftError }).last, !e.isEmpty { return .failed(e) }
+        if let e = ships.compactMap({ $0?.draftError }).last, !e.isEmpty {
+            if e.hasPrefix(goneMark) { return .gone(String(e.dropFirst(goneMark.count))) }
+            return .failed(e)
+        }
         return .notPushed
     }
 

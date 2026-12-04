@@ -240,8 +240,13 @@ final class VtpDraftHub: ObservableObject {
             do {
                 try await c.deleteDraft(code)
             } catch {
+                if let e = error as? VtpDraftError, e == .blocked {
+                    failed.append((code, error.localizedDescription))
+                    break
+                }
+                // Nháp đã mất sẵn trên Viettel Post (xoá tay trên web/app Viettel Post): coi như đã xoá.
+                if let found = try? await c.lookupDraft(code), found.isGone { continue }
                 failed.append((code, error.localizedDescription))
-                if let e = error as? VtpDraftError, e == .blocked { break }
             }
         }
         return failed

@@ -25,6 +25,7 @@ struct ChotLiveApp: App {
                 .environmentObject(vtpDrafts)
                 .environmentObject(vtpDrafts.current)
                 .environmentObject(labels)
+                .task { await VtpDraftWatcher.shared.loop(store: store, hub: vtpDrafts) }
                 .onAppear {
                     KeyboardDismisser.shared.install()
                     SupportNotifier.shared.install()
@@ -71,7 +72,11 @@ struct ChotLiveApp: App {
                         UIApplication.shared.isIdleTimerDisabled = true
                         KeyboardDismisser.shared.install()
                         client.checkSocket()
-                        Task { @MainActor in await vtpDrafts.refreshAll() }
+                        Task { @MainActor in
+                            await vtpDrafts.refreshAll()
+                            // Nháp bị xoá trên Viettel Post: Viettel Post không báo, app tự hỏi lại.
+                            await VtpDraftWatcher.shared.check(store: store, hub: vtpDrafts)
+                        }
                     } else {
                         store.save()
                     }

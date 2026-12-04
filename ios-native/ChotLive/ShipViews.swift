@@ -1640,8 +1640,10 @@ struct VtpExportSheet: View {
         let st = VtpDraftBody.status(g, service: service)
         switch f {
         case 1:
-            if case .notPushed = st { return !g.isBad }
-            return false
+            switch st {
+            case .notPushed, .gone: return !g.isBad
+            default: return false
+            }
         case 2:
             switch st {
             case .pushed, .stale: return true
@@ -2296,6 +2298,8 @@ struct VtpExportSheet: View {
             return ("Nháp cũ", Theme.gomInk, Theme.gomTag)
         case .failed:
             return ("Lỗi đẩy nháp", Theme.red, Theme.redSoft)
+        case .gone:
+            return ("Nháp đã bị xoá", Theme.gomInk, Theme.gomTag)
         case .notPushed:
             return embedded && vtpDrafts.anyLoggedIn && !g.isBad ? ("Chưa đẩy", Theme.muted, Theme.grayBadge) : nil
         }
@@ -2545,6 +2549,8 @@ struct VtpExportSheet: View {
                   12.5, .medium, Theme.muted).fixedSize(horizontal: false, vertical: true)
             case .failed(let e):
                 T("Lần đẩy trước lỗi: \(e)", 12.5, .semibold, Theme.red).fixedSize(horizontal: false, vertical: true)
+            case .gone(let msg):
+                T(msg, 12.5, .semibold, Theme.gomInk).fixedSize(horizontal: false, vertical: true)
             case .pushed, .stale:
                 kv("Mã nháp", codes.joined(separator: ", "), strong: true)
                 if let at = ship?.draftAt {
@@ -2774,7 +2780,7 @@ struct VtpExportSheet: View {
                 draftGroups.append((i, g, code))
             case .stale(let code):
                 staleGroups.append((i, g, code))
-            case .notPushed, .failed:
+            case .notPushed, .failed, .gone:
                 apiGroups.append((i, g))
             }
         }
