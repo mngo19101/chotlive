@@ -364,6 +364,29 @@ struct Order: Identifiable {
     }
 }
 
+/// Ngày đầu tháng của `d` (0 giờ).
+func monthStart(_ d: Date) -> Date {
+    Calendar.current.dateInterval(of: .month, for: d)?.start ?? Calendar.current.startOfDay(for: d)
+}
+
+/// Số liệu doanh thu của một tháng hoặc một năm (trang Doanh thu theo tháng).
+struct SalesSummary {
+    struct TopCustomer {
+        var customer: Customer
+        var total: Int
+        var orders: Int
+    }
+
+    var revenue = 0
+    var orders = 0
+    var customers = 0
+    var newCustomers = 0
+    /// Số ngày có ít nhất một món có giá.
+    var daysSold = 0
+    /// Khách theo tiền mua giảm dần.
+    var top: [TopCustomer] = []
+}
+
 struct DeliveryAddress: Codable, Equatable {
     var receiver = ""
     var phone = ""

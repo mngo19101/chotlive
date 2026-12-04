@@ -194,6 +194,8 @@ enum Route: Hashable {
     /// Kết nối ViettelPost, cuộn sẵn tới phần 2 "Đẩy nháp".
     case vtpDraft
     case trash
+    /// Doanh thu một tháng (ngày đầu tháng); mở từ thẻ tháng hoặc cột tháng trong tab Doanh số.
+    case salesMonth(Date)
 }
 
 struct SheetItem: Identifiable {

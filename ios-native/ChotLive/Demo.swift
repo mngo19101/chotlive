@@ -54,6 +54,7 @@ enum Demo {
         case "customers": ui.tab = .customers
         case "orders": ui.tab = .orders
         case "me", "meExpired": ui.tab = .me
+        case "salesMonth": ui.push(.salesMonth(Clock.now))
         case "orderActions":
             ui.tab = .orders
             ui.present { OrderActionSheet(orderId: "linh.nguyen98|o25") }

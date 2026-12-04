@@ -831,6 +831,53 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Doanh thu từng tháng trong `months` tháng kết thúc ở tháng của `date`, từ cũ tới mới.
+    /// Ngày trong kết quả là ngày đầu tháng.
+    func monthlyRevenues(months: Int, through date: Date) -> [(Date, Int)] {
+        guard months > 0 else { return [] }
+        let cal = Calendar.current
+        let last = monthStart(date)
+        let targets = (0..<months).reversed().map { off in cal.date(byAdding: .month, value: -off, to: last) ?? last }
+        let earliest = targets[0]
+        let end = cal.date(byAdding: .month, value: 1, to: last) ?? last
+        var totals: [Date: Int] = [:]
+        for c in customers {
+            for it in c.items where it.ts >= earliest && it.ts < end {
+                totals[monthStart(it.ts), default: 0] += it.lineTotal
+            }
+        }
+        return targets.map { ($0, totals[$0] ?? 0) }
+    }
+
+    /// Tháng đầu tiên có món chốt; nil khi chưa bán gì.
+    var firstSaleMonth: Date? {
+        let first = customers.compactMap { $0.items.map(\.ts).min() }.min()
+        return first.map(monthStart)
+    }
+
+    /// Số liệu một khoảng [start, end): tổng tiền, số đơn, số khách, khách mua nhiều nhất.
+    /// Đơn đếm như tab Đơn hàng: các món cùng groupId của 1 khách (dữ liệu cũ: cùng ngày) là 1 đơn.
+    func salesSummary(from start: Date, to end: Date) -> SalesSummary {
+        let cal = Calendar.current
+        var s = SalesSummary()
+        var days = Set<Date>()
+        for c in customers {
+            let its = c.items.filter { $0.ts >= start && $0.ts < end }
+            guard !its.isEmpty else { continue }
+            let total = its.reduce(0) { $0 + $1.lineTotal }
+            let orders = Set(its.map { $0.groupId ?? "day-\(Int(cal.startOfDay(for: $0.ts).timeIntervalSince1970))" }).count
+            s.revenue += total
+            s.orders += orders
+            s.customers += 1
+            if c.firstTs >= start && c.firstTs < end { s.newCustomers += 1 }
+            for it in its where it.lineTotal > 0 { days.insert(cal.startOfDay(for: it.ts)) }
+            s.top.append(SalesSummary.TopCustomer(customer: c, total: total, orders: orders))
+        }
+        s.daysSold = days.count
+        s.top.sort { $0.total > $1.total }
+        return s
+    }
+
     func customersToday() -> [Customer] {
         customers.filter { !$0.itemsToday.isEmpty }
     }

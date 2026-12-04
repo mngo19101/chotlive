@@ -114,6 +114,7 @@ struct MainShell: View {
         case .vtp: VtpConnectView()
         case .vtpDraft: VtpConnectView(focusDraft: true)
         case .trash: TrashView()
+        case .salesMonth(let month): SalesMonthView(month: month)
         }
     }
 }
@@ -367,9 +368,13 @@ struct LoginView: View {
 struct DashboardView: View {
     @EnvironmentObject var client: LiveClient
     @EnvironmentObject var store: Store
+    @EnvironmentObject var ui: AppUI
+    /// 7 hoặc 30 ngày; 0 là xem theo tháng (`monthsShown` tháng gần nhất).
     @State private var days = 7
-    /// Cột đang được chạm; nil nghĩa là cột hôm nay.
+    /// Cột đang được chạm; nil nghĩa là cột hôm nay (tháng này).
     @State private var pickedBar: Int?
+
+    private static let monthsShown = 6
 
     private var cal: Calendar { Calendar.current }
     private var today: Date { Clock.now }
@@ -396,7 +401,12 @@ struct DashboardView: View {
     private var newCustomersToday: Int { store.customers.filter(\.isNewToday).count }
 
     private var series: [(Date, Int)] {
-        store.dailyRevenues(days: days, through: today)
+        days == 0 ? store.monthlyRevenues(months: Self.monthsShown, through: today)
+                  : store.dailyRevenues(days: days, through: today)
+    }
+
+    private func openMonth(_ month: Date) {
+        ui.push(.salesMonth(monthStart(month)))
     }
 
     var body: some View {
@@ -483,56 +493,92 @@ struct DashboardView: View {
         .cardStyle(20)
     }
 
+    /// Chạm thẻ là mở trang Doanh thu theo tháng (xem được các tháng trước).
     private var monthTile: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                Icon(name: .calendar, size: 16, color: Theme.muted)
-                T("Doanh thu tháng \(monthNumber)", 13, .medium, Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+        Button { openMonth(today) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 9) {
+                    Icon(name: .calendar, size: 16, color: Theme.muted)
+                    T("Doanh thu tháng \(monthNumber)", 13, .medium, Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Icon(name: .chevronRight, size: 12, weight: 2.8, color: Theme.accent)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Theme.peachSoft))
+                }
+                T(money(revenueMonth), 24, .heavy, Theme.ink, track: -0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.top, 10)
+                monthDelta.padding(.top, 4)
+                Spacer(minLength: 0)
             }
-            T(money(revenueMonth), 24, .heavy, Theme.ink, track: -0.8)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .padding(.top, 13)
-            monthDelta.padding(.top, 4)
-            Spacer(minLength: 0)
+            .padding(.leading, 17)
+            .padding(.trailing, 12)
+            .padding(.top, 15)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .cardStyle(20)
         }
-        .padding(.horizontal, 17)
-        .padding(.top, 17)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .cardStyle(20)
+        .buttonStyle(.plain)
     }
 
+    /// Ghi rõ khoảng ngày đang so ("1–4/11"): trước đây chỉ ghi "tháng 11" nên khi đầu tháng 11 không bán
+    /// lại hiện "Chưa có dữ liệu tháng 11" dù cuối tháng 11 có bán.
     @ViewBuilder
     private var monthDelta: some View {
         let prevMonth = cal.component(.month, from: previousMonthDate)
+        let prevDays = cal.range(of: .day, in: .month, for: previousMonthDate)?.count ?? 30
+        let end = min(cal.component(.day, from: today), prevDays)
+        let span = end <= 1 ? "1/\(prevMonth)" : "1–\(end)/\(prevMonth)"
         if let delta = deltaMonth {
-            T("\(delta >= 0 ? "+" : "")\(delta)% so với tháng \(prevMonth)", 12, .semibold, delta >= 0 ? Theme.green : Theme.red)
+            T("\(delta >= 0 ? "+" : "")\(delta)% so với \(span)", 12, .semibold, delta >= 0 ? Theme.green : Theme.red)
                 .lineLimit(1).minimumScaleFactor(0.8)
         } else {
-            T("Chưa có dữ liệu tháng \(prevMonth)", 12, .semibold, Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+            let wholePrev = store.revenue(monthOf: previousMonthDate, throughDay: 31)
+            T(wholePrev > 0 ? "Cả tháng \(prevMonth): \(compactMoney(wholePrev))" : "Tháng \(prevMonth) chưa có doanh thu",
+              12, .semibold, Theme.muted)
+                .lineLimit(1).minimumScaleFactor(0.8)
         }
     }
 
     private var chartCard: some View {
         VStack(spacing: 0) {
             HStack {
-                T("Doanh thu theo ngày", 15, .bold).lineLimit(1).minimumScaleFactor(0.8)
+                T("Doanh thu", 15, .bold).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 8)
                 HStack(spacing: 0) {
                     segment("7 ngày", value: 7)
                     segment("30 ngày", value: 30)
+                    segment("Tháng", value: 0)
                 }
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.track))
             }
             Spacer(minLength: 16)
-            BarChart(data: series, labelEveryBar: days == 7, selected: $pickedBar).frame(height: 170)
+            let data = series
+            BarChart(data: data, labelEveryBar: days != 30, monthly: days == 0, selected: $pickedBar,
+                     onOpen: days == 0 ? { (i: Int) in openMonth(data[i].0) } : nil)
+                .frame(height: 170)
             Spacer(minLength: 10)
-            T("Chạm vào cột bất kỳ để xem doanh thu ngày đó", 12, .medium, Theme.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
+            if days == 0, !data.isEmpty {
+                let picked = data[min(pickedBar ?? data.count - 1, data.count - 1)].0
+                Button { openMonth(picked) } label: {
+                    HStack(spacing: 4) {
+                        T("Xem chi tiết tháng \(cal.component(.month, from: picked))", 12, .bold, Theme.accent)
+                        Icon(name: .chevronRight, size: 12, weight: 2.8, color: Theme.accent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                T("Chạm vào cột bất kỳ để xem doanh thu ngày đó", 12, .medium, Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+            }
             Spacer(minLength: 12)
         }
         .padding(.horizontal, 16)
@@ -546,7 +592,7 @@ struct DashboardView: View {
             T(title, 12, days == value ? .bold : .semibold, days == value ? Theme.ink : Theme.muted)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 13)
+                .padding(.horizontal, 11)
                 .frame(height: 28)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(days == value ? Theme.orange : Color.clear))
                 .onAccent(days == value)
@@ -559,7 +605,11 @@ struct DashboardView: View {
 struct BarChart: View {
     let data: [(Date, Int)]
     let labelEveryBar: Bool
+    /// Mỗi cột là một tháng (ngày đầu tháng): nhãn "T11" thay cho thứ trong tuần.
+    var monthly = false
     @Binding var selected: Int?
+    /// Chạm lại cột đang chọn thì gọi hàm này (mở trang của tháng đó).
+    var onOpen: ((Int) -> Void)? = nil
 
     private let labelArea: CGFloat = 23
     private let plotTopInset: CGFloat = 25
@@ -595,12 +645,12 @@ struct BarChart: View {
                         T(labelEveryBar ? text : "\(shortDate(item.0)) · \(text)", 12, .bold, Theme.accent)
                             .lineLimit(1)
                             .fixedSize()
-                            .position(x: min(max(centerX, labelEveryBar ? 20 : 45), geo.size.width - (labelEveryBar ? 20 : 45)),
+                            .position(x: min(max(centerX, valueEdge), geo.size.width - valueEdge),
                                       y: baseline - height - 12)
                     }
 
                     if labelEveryBar || index % 5 == 4 || isToday {
-                        T(labelEveryBar ? weekdayLabel(item.0) : shortDate(item.0), labelEveryBar ? 12 : 10,
+                        T(axisLabel(item.0), labelEveryBar && data.count <= 8 ? 12 : 10,
                           isSelected ? .bold : .medium, isSelected ? Theme.ink : Theme.muted)
                             .lineLimit(1)
                             .fixedSize()
@@ -612,10 +662,24 @@ struct BarChart: View {
                         .frame(width: column, height: geo.size.height)
                         .contentShape(Rectangle())
                         .position(x: centerX, y: geo.size.height / 2)
-                        .onTapGesture { selected = index }
+                        .onTapGesture {
+                            if let onOpen, index == (selected ?? data.count - 1) {
+                                onOpen(index)
+                            } else {
+                                selected = index
+                            }
+                        }
                 }
             }
         }
+    }
+
+    /// Nửa bề rộng nhãn số tiền, để nhãn ở cột sát mép không bị cắt.
+    private var valueEdge: CGFloat { !labelEveryBar ? 45 : monthly ? 28 : 20 }
+
+    private func axisLabel(_ d: Date) -> String {
+        if monthly { return "T\(Calendar.current.component(.month, from: d))" }
+        return labelEveryBar ? weekdayLabel(d) : shortDate(d)
     }
 
     private func gridLine(y: CGFloat, width: CGFloat) -> some View {
