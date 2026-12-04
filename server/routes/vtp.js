@@ -10,6 +10,7 @@ import { usersDb } from '../accounts.js';
 import { flushStates, getStateForUser, statesByUserId } from '../states.js';
 import { mutateState } from '../hub.js';
 import { vtpStore, vtpWards } from '../vtp-stores.js';
+import { adoptJournaledDrafts, hasOpenDrafts, recordAdoptedDrafts } from '../vtp-drafts.js';
 import { requireAuth } from '../middleware.js';
 
 const router = express.Router();
@@ -612,8 +613,7 @@ router.post('/api/vtp/resolve', requireAuth, async (req, res) => {
 
 /**
  * Shop đẩy nháp từ app rồi lại bấm duyệt ngay trên viettelpost.vn / app Viettel Post: vận đơn mang đúng mã nháp.
- * Webhook (hoặc sổ vận đơn lúc khởi động) báo mã đó đã chạy thì gắn vào các đơn đang giữ nháp, chuyển Đang giao.
- * Trả về mã các đơn đã gắn.
+ * Webhook báo mã đó đã chạy thì gắn vào các đơn đang giữ nháp, chuyển Đang giao. Trả về mã các đơn đã gắn.
  */
 function adoptDraftApprovedElsewhere(userId, ev) {
   const orders = getStateForUser(userId).orders || [];
@@ -623,17 +623,8 @@ function adoptDraftApprovedElsewhere(userId, ev) {
     adopted = vtp.adoptApprovedDraft(s, ev);
   });
   if (!adopted.length) return adopted;
-  const row = sqlite.getWaybill(db, userId, ev.code);
-  vtpJournal(userId, ev.code, {
-    source: 'draft',
-    // Mã từng ghi "unmatched" (webhook về trước khi máy chủ biết nháp): nay đã có đơn.
-    state: !row || row.state === 'unmatched' ? 'created' : undefined,
-    orderIds: adopted,
-    ref: 'duyệt nháp trên Viettel Post',
-    ...(ev.cod != null && !row?.cod ? { cod: ev.cod } : {})
-  });
+  recordAdoptedDrafts(userId, [{ code: ev.code, ids: adopted, cod: ev.cod }]);
   flushStates();
-  console.log(`[vtp] nháp ${ev.code} đã duyệt trên Viettel Post → ${adopted.length} đơn sang Đang giao`);
   return adopted;
 }
 
@@ -704,32 +695,21 @@ export function resumeVtpAfterRestart() {
     }
     const stuck = new Set(orders.filter((o) => o?.ship?.vtpKind === 'needsCancel' && o.ship.vtpCode).map((o) => o.ship.vtpCode));
     for (const code of stuck) scheduleVtpCancelRetry(uid, code);
-    try {
-      adoptJournaledDrafts(uid, orders);
-    } catch (e) {
-      console.warn(`[vtp] ${uid}: lỗi dò nháp đã duyệt trên Viettel Post:`, e.message);
+    // Nháp đã duyệt trên Viettel Post mà bản tin về trước khi máy chủ biết gắn: dò sổ vận đơn để gắn bù.
+    if (hasOpenDrafts(st)) {
+      try {
+        let adopted = [];
+        mutateState(uid, 'vtp_draft_approved', '', null, (s) => {
+          adopted = adoptJournaledDrafts(uid, s);
+        });
+        if (adopted.length) {
+          recordAdoptedDrafts(uid, adopted);
+          flushStates();
+        }
+      } catch (e) {
+        console.warn(`[vtp] ${uid}: lỗi dò nháp đã duyệt trên Viettel Post:`, e.message);
+      }
     }
-  }
-}
-
-/** Nháp đã duyệt trên Viettel Post mà webhook về trước khi máy chủ biết gắn: dò sổ vận đơn để gắn bù. */
-function adoptJournaledDrafts(uid, orders) {
-  const codes = new Set(
-    orders.filter((o) => o?.ship?.draftCode && !o.ship.vtpCode && o.status !== 'cancelled').map((o) => o.ship.draftCode)
-  );
-  for (const code of codes) {
-    const row = sqlite.getWaybill(db, uid, code);
-    if (!row || !(Number(row.status) > 0)) continue;
-    adoptDraftApprovedElsewhere(uid, {
-      code,
-      status: Number(row.status),
-      statusName: row.statusName || '',
-      at: '',
-      note: '',
-      location: '',
-      fee: Number(row.fee) || 0,
-      cod: row.cod ?? null
-    });
   }
 }
 

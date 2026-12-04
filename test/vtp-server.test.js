@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'chotlive-vtp-'));
@@ -415,6 +416,55 @@ test('webhook về trước khi máy chủ biết gắn nháp: khởi động l�
   assert.equal((await find('o_late_x')).ship.state, 'ready');
   assert.equal((await find('o_late_n')).ship.vtpCode, undefined);
   assert.equal((await find('o_late_n')).ship.draftCode, 'LATE555777');
+});
+
+test('iPhone gửi mã nháp lên sau khi Viettel Post đã báo mã đó (đẩy lúc mất mạng rồi duyệt ngay): gắn luôn khi đồng bộ', async () => {
+  const hook = await hookPath();
+  // Duyệt trên Viettel Post trước: máy chủ chưa biết nháp nên sổ ghi "unmatched".
+  await api(hook, { DATA: { ORDER_NUMBER: 'OFFL444000', ORDER_STATUS: 100, STATUS_NAME: 'Tiếp nhận đơn hàng từ đối tác', ORDER_STATUSDATE: '04/12/2026 13:00:00', MONEY_COLLECTION: 70000 } });
+  await until(async () => (await api('/api/vtp/waybills')).body.waybills.find((w) => w.code === 'OFFL444000')?.state === 'unmatched', 'ghi sổ unmatched');
+
+  // iPhone có mạng lại, gửi đơn mang mã nháp đó (và một nháp khác chưa duyệt).
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?token=${token}&native=1`);
+  let snapshot = null;
+  ws.on('message', (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.type === 'native_state' || (m.type === 'hello' && m.snapshot)) snapshot = m.snapshot;
+  });
+  ws.on('error', () => {});
+  await new Promise((r) => ws.once('open', r));
+  await until(async () => snapshot, 'app nhận hello');
+  const ship = (code) => ({ state: 'ready', pay: 'cod', draftCode: code, draftAt: Date.now(), draftHash: 'h9', draftAccount: '0900 *** 000' });
+  ws.send(JSON.stringify({
+    type: 'native_update',
+    id: 41,
+    customers: [{
+      id: 'hoa.vo', uniqueId: 'hoa.vo', nickname: 'Hoa',
+      items: [
+        { id: 'it_off', comment: 'Chốt 70', price: 70000, ts: Date.now(), qty: 1, groupId: 'g_off', code: '70', ship: ship('OFFL444000') },
+        { id: 'it_wait', comment: 'Chốt 30', price: 30000, ts: Date.now(), qty: 1, groupId: 'g_wait', code: '30', ship: ship('OFFL444111') }
+      ]
+    }]
+  }));
+  try {
+    const item = (id) => snapshot?.customers?.find((c) => c.id === 'hoa.vo')?.items?.find((it) => it.id === id);
+    await until(async () => item('it_off')?.ship?.vtpCode === 'OFFL444000', 'app nhận lại đơn đã sang Đang giao');
+    assert.equal(item('it_off').shipping, true);
+    assert.equal(item('it_off').ship.state, 'exported');
+    assert.equal(item('it_off').ship.draftCode, null);
+    assert.equal(item('it_off').ship.vtpStatusName, 'Tiếp nhận đơn hàng từ đối tác');
+    assert.equal(item('it_wait').ship.vtpCode, undefined, 'nháp chưa có bản tin thì để nguyên');
+    assert.equal(item('it_wait').ship.draftCode, 'OFFL444111');
+  } finally {
+    ws.terminate();
+  }
+  const s = (await api('/api/state')).body;
+  const o = (s.state || s).orders.find((x) => (x.items || []).some((it) => it.id === 'it_off'));
+  assert.equal(o.status, 'shipping');
+  assert.equal(o.ship.vtpCod, 70000);
+  const wb = (await api('/api/vtp/waybills')).body.waybills.find((w) => w.code === 'OFFL444000');
+  assert.equal(wb.state, 'created');
+  assert.deepEqual(wb.orderIds, [String(o.id)]);
 });
 
 test('xoá tài khoản thì xoá luôn kết nối Viettel Post, webhook cũ không dựng lại dữ liệu', async () => {

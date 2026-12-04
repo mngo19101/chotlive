@@ -12,6 +12,7 @@ import { db } from './database.js';
 import { isDefaultAdminUser } from './accounts.js';
 import { getStateForUser } from './states.js';
 import { mutateState } from './hub.js';
+import { adoptJournaledDrafts, hasOpenDrafts, recordAdoptedDrafts } from './vtp-drafts.js';
 
 // Dữ liệu đồng bộ do thiết bị gửi lên, tính theo từng tài khoản (xem limits.js).
 const syncMessagesByUser = createLimiter({ max: SYNC_MESSAGES_PER_MINUTE, windowMs: 60 * 1000 });
@@ -182,8 +183,18 @@ export function applyIncomingStateForUser(userId, rawIncoming, action = 'update'
 /** Thay đổi từ app iOS: chỉ gồm những khách vừa đổi và các món đã xoá. */
 export function applyNativeUpdateForUser(userId, rawUpdate, excludeWs) {
   const update = cleanNativeUpdate(rawUpdate);
-  return mutateState(userId, 'native_update', '', excludeWs, (st) => {
+  let adopted = [];
+  const result = mutateState(userId, 'native_update', '', excludeWs, (st) => {
     applyNativeUpdate(st, update);
+    // App vừa gửi mã nháp lên mà Viettel Post đã báo mã đó từ trước (đẩy nháp lúc mất mạng rồi duyệt ngay trên
+    // Viettel Post): gắn luôn, không đợi bản tin kế tiếp. Không để lỗi tra sổ làm hỏng lần đồng bộ.
+    if (hasOpenDrafts(st)) {
+      try {
+        adopted = adoptJournaledDrafts(userId, st);
+      } catch (e) {
+        console.warn('[vtp] Lỗi dò nháp đã duyệt khi đồng bộ:', e.message);
+      }
+    }
     if (Array.isArray(update.sessions)) mergeNativeSessions(st, update.sessions);
     if (Array.isArray(update.comments)) {
       const incoming = update.comments
@@ -201,6 +212,8 @@ export function applyNativeUpdateForUser(userId, rawUpdate, excludeWs) {
     if (Array.isArray(update.printedCommentIds)) printed.push(...update.printedCommentIds);
     markCommentsPrinted(userId, st, printed);
   });
+  if (adopted.length) recordAdoptedDrafts(userId, adopted);
+  return result;
 }
 
 function priceOptionsOf(st) {
