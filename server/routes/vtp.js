@@ -567,6 +567,13 @@ router.get('/api/vtp/waybills', requireAuth, (req, res) => {
   res.json({ ok: true, waybills: sqlite.listWaybills(db, req.user.id, { state, limit: Number(req.query?.limit) || 200 }) });
 });
 
+// Hành trình một vận đơn (các chặng webhook đã báo), chặng mới nhất trước: app hiện ở chi tiết đơn.
+router.get('/api/vtp/events', requireAuth, (req, res) => {
+  const code = String(req.query?.code || '');
+  if (!vtpCodeOk(code)) return res.status(400).json({ error: 'Mã vận đơn không hợp lệ' });
+  res.json({ ok: true, events: sqlite.listVtpEvents(db, req.user.id, code) });
+});
+
 router.post('/api/vtp/print', requireAuth, async (req, res) => {
   const codes = (Array.isArray(req.body?.codes) ? req.body.codes : []).filter(vtpCodeOk).slice(0, 100);
   if (!codes.length) return res.status(400).json({ error: 'Chưa có mã vận đơn' });
@@ -652,6 +659,11 @@ router.post('/api/vtp/webhook/:hookId', (req, res) => {
       mutateState(userId, 'vtp_status', '', null, (s) => { n = vtp.applyVtpStatus(s, ev); });
       // Sổ vận đơn (BL-08): ghi trạng thái mới; mã chưa đơn nào biết thì ghi là "unmatched" để đối soát.
       if (vtpCodeOk(ev.code)) {
+        try {
+          sqlite.recordVtpEvent(db, userId, ev.code, { ...ev, at: vtp.vtpEventTime(ev.at) });
+        } catch (e) {
+          console.warn(`[vtp] Không ghi được hành trình ${ev.code}:`, e.message);
+        }
         const row = sqlite.getWaybill(db, userId, ev.code);
         const kind = vtp.vtpStatusKind(ev.status);
         const finalState = { delivered: 'delivered', cancelled: 'cancelled', returned: 'returned' }[kind];
@@ -674,7 +686,9 @@ router.post('/api/vtp/webhook/:hookId', (req, res) => {
         }
       }
       // Ghi lại mã + trạng thái để dò lỗi (không có dữ liệu cá nhân).
-      console.log(`[vtp] webhook ${ev.code} → ${ev.status} ${ev.statusName}${n ? '' : ' (không có đơn nào trong app)'}`);
+      // Chỉ ghi có/không có nơi và bưu tá (không ghi tên, số): để biết Viettel Post gửi kèm những gì.
+      const extra = [ev.location && 'nơi', ev.note && 'ghi chú', ev.employeePhone && 'SĐT bưu tá'].filter(Boolean).join(', ');
+      console.log(`[vtp] webhook ${ev.code} → ${ev.status} ${ev.statusName}${extra ? ` [có ${extra}]` : ''}${n ? '' : ' (không có đơn nào trong app)'}`);
     } catch (e) {
       console.warn('[vtp] Lỗi ghi trạng thái webhook:', e.message);
     }

@@ -467,6 +467,48 @@ test('iPhone gửi mã nháp lên sau khi Viettel Post đã báo mã đó (đẩ
   assert.deepEqual(wb.orderIds, [String(o.id)]);
 });
 
+test('hành trình vận đơn: lưu từng chặng, bưu tá và nơi đang ở; app đọc qua /api/vtp/events', async () => {
+  const hook = await hookPath();
+  const prev = (await api('/api/state')).body;
+  const orders = [...(prev.state || prev).orders, {
+    id: 'o_trk', code: 'HD_TRK', uniqueId: 'nga.do', nickname: 'Nga', status: 'shipping', ts: Date.now(), total: 90000,
+    items: [{ id: 'it_trk', name: 'Mã 90', price: 90000, qty: 1 }],
+    ship: { state: 'exported', pay: 'cod', vtpCode: 'TRK000111', vtpStatus: 0, vtpStatusName: 'Chờ lấy hàng', vtpKind: 'created' }
+  }];
+  assert.equal((await api('/api/sync', { state: { orders, customers: [] } })).status, 200);
+  const find = async () => { const s = (await api('/api/state')).body; return (s.state || s).orders.find((o) => o.id === 'o_trk'); };
+
+  await api(hook, { DATA: { ORDER_NUMBER: 'TRK000111', ORDER_STATUS: 104, STATUS_NAME: 'Giao cho Bưu tá đi nhận', ORDER_STATUSDATE: '04/12/2026 12:17:37',
+    EMPLOYEE_NAME: 'Trần Văn Bình', EMPLOYEE_PHONE: '0905 123 812', LOCATION_CURRENTLY: 'Bưu cục Huế' } });
+  await api(hook, { DATA: { ORDER_NUMBER: 'TRK000111', ORDER_STATUS: 300, STATUS_NAME: 'Đóng bảng kê đi', ORDER_STATUSDATE: '04/12/2026 18:04:00',
+    LOCATION_CURRENTLY: 'Bưu cục Huế', NOTE: 'Đi TT Đà Nẵng' } });
+  // Viettel Post gửi trùng một bản tin: không thêm chặng.
+  await api(hook, { DATA: { ORDER_NUMBER: 'TRK000111', ORDER_STATUS: 300, STATUS_NAME: 'Đóng bảng kê đi', ORDER_STATUSDATE: '04/12/2026 18:04:00' } });
+  await until(async () => (await find()).ship.vtpStatus === 300, 'ghi chặng 300');
+
+  const o = await find();
+  assert.equal(o.ship.vtpCourier, 'Trần Văn Bình');
+  assert.equal(o.ship.vtpCourierPhone, '0905123812');
+  assert.equal(o.ship.vtpCourierStatus, 104, 'chặng 300 không kèm bưu tá thì giữ người báo gần nhất');
+  assert.equal(o.ship.vtpLocation, 'Bưu cục Huế');
+
+  const r = await api('/api/vtp/events?code=TRK000111');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.events.map((e) => e.status), [300, 104], 'mới nhất trước, không trùng');
+  assert.equal(r.body.events[0].note, 'Đi TT Đà Nẵng');
+  assert.equal(r.body.events[1].employee, 'Trần Văn Bình');
+  assert.equal(r.body.events[1].phone, '0905123812');
+  assert.equal(r.body.events[1].at, Date.UTC(2026, 11, 4, 5, 17, 37), 'giờ Viettel Post ghi (giờ VN)');
+  assert.equal((await api('/api/vtp/events?code=../x')).status, 400);
+
+  // App nhận các trường mới trong bản chụp.
+  const { toNativeSnapshot } = await import('../native-sync.js');
+  const item = toNativeSnapshot({ orders: [o], customers: [] }).customers[0].items[0];
+  assert.equal(item.ship.vtpCourierPhone, '0905123812');
+  assert.equal(item.ship.vtpCourierStatus, 104);
+  assert.equal(item.ship.vtpLocation, 'Bưu cục Huế');
+});
+
 test('xoá tài khoản thì xoá luôn kết nối Viettel Post, webhook cũ không dựng lại dữ liệu', async () => {
   const hook = await hookPath();
   const file = path.join(DATA_DIR, 'vtp-connections.json');

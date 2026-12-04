@@ -713,6 +713,9 @@ export function parseVtpWebhook(body) {
     location: String(d.LOCATION_CURRENTLY || '').trim(),
     note: String(d.NOTE || '').trim(),
     employee: [d.EMPLOYEE_NAME, d.EMPLOYEE_PHONE].filter(Boolean).join(' · '),
+    // Bưu tá đang lấy / giao hàng ở chặng này (Viettel Post không phải lúc nào cũng gửi).
+    employeeName: String(d.EMPLOYEE_NAME || '').trim(),
+    employeePhone: String(d.EMPLOYEE_PHONE || '').replace(/[^\d+]/g, ''),
     fee: Number(d.MONEY_TOTAL) || 0,
     // Tiền thu hộ của vận đơn, nếu Viettel Post gửi kèm: dùng để đoán vận đơn lạ thuộc lần tạo "chưa rõ" nào.
     cod: d.MONEY_COLLECTION === undefined || d.MONEY_COLLECTION === null || d.MONEY_COLLECTION === '' || !Number.isFinite(Number(d.MONEY_COLLECTION))
@@ -735,7 +738,7 @@ export function vtpEventTime(at) {
 }
 
 /** Các trường vận đơn trong order.ship chỉ máy chủ ghi (tạo đơn, huỷ, webhook). */
-const VTP_SHIP_FIELDS = ['vtpCode', 'vtpOldCode', 'vtpFee', 'vtpCod', 'vtpGoods', 'vtpService', 'vtpStatus', 'vtpStatusName', 'vtpStatusAt', 'vtpEventAt', 'vtpKind', 'vtpNote', 'vtpError', 'vtpErrorAt', 'vtpAttempt', 'vtpHints'];
+const VTP_SHIP_FIELDS = ['vtpCode', 'vtpOldCode', 'vtpFee', 'vtpCod', 'vtpGoods', 'vtpService', 'vtpStatus', 'vtpStatusName', 'vtpStatusAt', 'vtpEventAt', 'vtpKind', 'vtpNote', 'vtpError', 'vtpErrorAt', 'vtpAttempt', 'vtpHints', 'vtpLocation', 'vtpCourier', 'vtpCourierPhone', 'vtpCourierStatus'];
 
 /** Vận đơn lạ chỉ được gợi ý cho lần tạo "chưa rõ" bắt đầu trong khoảng này trước lúc webhook về. */
 export const VTP_HINT_WINDOW_MS = 24 * 3600 * 1000;
@@ -965,6 +968,13 @@ export function applyVtpStatus(state, ev) {
       vtpNote: [ev.note, ev.location].filter(Boolean).join(' · ').slice(0, 200),
       vtpKind: kind
     };
+    if (ev.location) o.ship.vtpLocation = String(ev.location).slice(0, 200);
+    // Bưu tá báo kèm chặng này: người đang lấy / giao hàng. Chặng không kèm thì giữ người báo gần nhất.
+    if (ev.employeePhone || ev.employeeName) {
+      o.ship.vtpCourier = String(ev.employeeName || '').slice(0, 80);
+      o.ship.vtpCourierPhone = String(ev.employeePhone || '').slice(0, 20);
+      o.ship.vtpCourierStatus = Number(ev.status) || 0;
+    }
     // Vận đơn sai địa chỉ đang chờ huỷ (BL-02): bản tin hành trình thường ("đã tiếp nhận"…) không được xoá cờ và lý do.
     if (prev.vtpKind === 'needsCancel' && kind === 'moving') Object.assign(o.ship, { vtpKind: 'needsCancel', vtpStatusName: prev.vtpStatusName, vtpNote: prev.vtpNote });
     if (ev.fee) o.ship.vtpFee = ev.fee;

@@ -542,33 +542,37 @@ struct VtpOrderBox: View {
         let s = order.ship
         let at = s?.vtpStatusAt.map { Date(timeIntervalSince1970: $0 / 1000) }
         let mates = VtpTrack.sameWaybill(order, in: store.allOrders())
+        let p = VtpTrack.plain(order)
+        // Nhãn nhỏ góc phải: chặng hiện tại (Lấy hàng / Trung chuyển / Đang phát / Đã giao), hoặc Cần xử lý / Đã huỷ / Hoàn về.
+        let phase = bad ? "Cần xử lý" : p.step > 0 ? VtpTrack.stepNames[p.step - 1] : p.title
+        let phaseInk = bad ? Theme.red : p.tone == .waiting ? Theme.muted : p.tone.ink
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Icon(name: .truck, size: 16, weight: 2.3, color: Theme.accent)
-                // Chữ "ViettelPost" luôn một dòng; trạng thái dài ("Tiếp nhận đơn hàng từ đối tác") tự thu nhỏ/cắt.
                 T("ViettelPost", 15, .bold).lineLimit(1).fixedSize()
                 Spacer(minLength: 4)
-                T(bad ? "Cần xử lý" : VtpTrack.statusName(order), 12, .semibold,
-                  bad ? Theme.red : (order.status == .delivered ? Theme.green : Theme.accent))
+                T(phase, 12, .semibold, phaseInk)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .background(Capsule().fill(bad ? Theme.redSoft : (order.status == .delivered ? Theme.greenSoft : Theme.peachSoft)))
+                    .background(Capsule().fill(bad ? Theme.redSoft : p.tone.fill))
             }
 
-            if bad {
+            // Trạng thái bằng lời thường, 4 chặng, bưu tá đang giữ hàng, hành trình từng chặng.
+            VtpJourneySection(order: order, code: code)
+
+            if bad, let n = s?.vtpNote, !n.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    T(VtpTrack.statusName(order), 14, .bold, Theme.red)
-                    if let n = s?.vtpNote, !n.isEmpty {
-                        T("Lý do từ ViettelPost: \(n)", 12.5, .medium, Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    }
+                    T("Lý do từ ViettelPost: \(n)", 12.5, .medium, Theme.ink).fixedSize(horizontal: false, vertical: true)
                     if let at { T("\(dayMonth(at)) \(timeText(at))", 12, .medium, Theme.muted) }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.redSoft))
             }
+
+            HairLine()
 
             Button { VtpActions.copy(code, ui: ui) } label: {
                 HStack {
@@ -606,8 +610,8 @@ struct VtpOrderBox: View {
                 }
                 if let fee = s?.vtpFee, fee > 0 { line("Cước", money(fee)) }
                 if let sv = s?.vtpService, !sv.isEmpty { line("Gói", sv) }
-                if !bad { line("Trạng thái", VtpTrack.statusName(order) + (at.map { " · \(dayMonth($0)) \(timeText($0))" } ?? "")) }
-                if !bad, let n = s?.vtpNote, !n.isEmpty { line("Hành trình", n) }
+                // Chữ gốc của Viettel Post, để đối chiếu khi gọi tổng đài.
+                line("Viettel Post ghi", VtpTrack.statusName(order) + (at.map { " · \(dayMonth($0)) \(timeText($0))" } ?? ""))
                 if let created = s?.exportedAt.map({ Date(timeIntervalSince1970: $0 / 1000) }) {
                     line("Tạo vận đơn", "\(dayMonth(created)) \(timeText(created))")
                 }

@@ -212,7 +212,21 @@ struct OrdersView: View {
 
             HStack(spacing: 8) {
                 if let code = VtpTrack.code(o) {
-                    VtpLabelButton(code: code)
+                    // Bưu tá đang đi lấy / đi giao (hoặc giao chưa được): gọi luôn từ thẻ; lúc đó không cần in tem nữa.
+                    if VtpTrack.callCourierNow(o), let c = VtpTrack.courier(o) {
+                        Button { VtpActions.call(c.phone) } label: {
+                            HStack(spacing: 6) {
+                                Icon(name: .phone, size: 15, weight: 2.3, color: .white)
+                                T("Gọi bưu tá", 14, .bold, .white).lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Capsule().fill(Theme.green))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        VtpLabelButton(code: code)
+                    }
                     OutlineButton(title: "Theo dõi", icon: .truck) { ui.push(.order(o.id)) }
                 } else {
                     OutlineButton(title: o.isPrinted ? "In lại" : "In đơn", icon: .printer, filled: !o.isPrinted) {
@@ -250,19 +264,26 @@ struct OrdersView: View {
             .background(Capsule().fill(fill))
     }
 
-    /// Mã vận đơn + trạng thái Viettel Post trên thẻ đơn; đỏ khi cần xử lý.
+    /// Mã vận đơn + trạng thái Viettel Post viết lại cho dễ hiểu, và thanh 4 chặng (lấy → trung chuyển → phát → giao).
     private func vtpTag(_ o: Order, _ code: String) -> some View {
         let bad = VtpTrack.needsAction(o)
-        let done = o.status == .delivered
-        let ink = bad ? Theme.red : (done ? Theme.green : Theme.accent)
-        return HStack(spacing: 6) {
-            T(VtpTrack.pretty(code), 12, .heavy, Theme.ink).lineLimit(1).fixedSize()
-            T("·", 12, .bold, Theme.muted)
-            T(VtpTrack.statusName(o), 12, .semibold, ink).lineLimit(1).minimumScaleFactor(0.8)
+        let p = VtpTrack.plain(o)
+        let ink = bad ? Theme.red : p.tone == .waiting ? Theme.muted : p.tone.ink
+        let fill = bad ? Theme.redSoft : p.tone.fill
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                T(VtpTrack.pretty(code), 12, .heavy, Theme.ink).lineLimit(1).fixedSize()
+                T("·", 12, .bold, Theme.muted)
+                T(p.title, 12, .semibold, ink).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(Capsule().fill(fill))
+            if let loc = o.ship?.vtpLocation, !loc.isEmpty, p.step == 2 || p.step == 3 {
+                T("Đang ở \(loc)", 12, .medium, Theme.muted).lineLimit(1).padding(.leading, 2)
+            }
+            VtpProgressBar(plain: p).padding(.horizontal, 2)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 24)
-        .background(Capsule().fill(bad ? Theme.redSoft : (done ? Theme.greenSoft : Theme.peachSoft)))
     }
 }
 

@@ -170,6 +170,12 @@ struct ShipInfo: Codable, Equatable {
     /// Đơn "chưa rõ vận đơn": mã Viettel Post vừa báo qua webhook mà chưa đơn nào nhận (máy chủ gợi ý, shop xác nhận).
     var vtpHint: String? = nil
     var vtpHintCod: Int? = nil
+    /// Bưu cục / nơi hàng đang ở theo bản tin gần nhất có ghi nơi.
+    var vtpLocation: String? = nil
+    /// Bưu tá Viettel Post báo kèm chặng gần nhất (đi lấy hoặc đi giao) và mã chặng đó.
+    var vtpCourier: String? = nil
+    var vtpCourierPhone: String? = nil
+    var vtpCourierStatus: Int? = nil
     // Nháp Viettel Post do app đẩy từ máy (VtpDraftClient). App ghi, máy chủ chỉ lưu và đồng bộ.
     /// Mã nháp Viettel Post cấp (ORDER_NUMBER). Mọi đơn của khách trong cùng nháp mang cùng mã.
     var draftCode: String? = nil
@@ -199,6 +205,7 @@ struct ShipInfo: Codable, Equatable {
         case goodsName, extras, special, orderNote
         case vtpCode, vtpOldCode, vtpFee, vtpCod, vtpGoods, vtpService, vtpStatus, vtpStatusName, vtpStatusAt, vtpKind, vtpNote, vtpError, vtpErrorAt
         case vtpHint, vtpHintCod
+        case vtpLocation, vtpCourier, vtpCourierPhone, vtpCourierStatus
         case draftCode, draftAt, draftHash, draftAccount, draftError, draftErrorAt
     }
 
@@ -252,6 +259,10 @@ struct ShipInfo: Codable, Equatable {
         vtpErrorAt = Self.number(c, .vtpErrorAt)
         vtpHint = Self.text(c, .vtpHint)
         vtpHintCod = Self.money(Self.number(c, .vtpHintCod))
+        vtpLocation = Self.text(c, .vtpLocation)
+        vtpCourier = Self.text(c, .vtpCourier)
+        vtpCourierPhone = Self.text(c, .vtpCourierPhone)
+        vtpCourierStatus = Self.number(c, .vtpCourierStatus).flatMap { $0.isFinite && abs($0) < 1e9 ? Int($0) : nil }
         draftCode = Self.text(c, .draftCode)
         draftAt = Self.number(c, .draftAt)
         draftHash = Self.text(c, .draftHash)
@@ -296,6 +307,10 @@ struct ShipInfo: Codable, Equatable {
         try c.encodeIfPresent(vtpNote, forKey: .vtpNote)
         try c.encodeIfPresent(vtpError, forKey: .vtpError)
         try c.encodeIfPresent(vtpErrorAt, forKey: .vtpErrorAt)
+        try c.encodeIfPresent(vtpLocation, forKey: .vtpLocation)
+        try c.encodeIfPresent(vtpCourier, forKey: .vtpCourier)
+        try c.encodeIfPresent(vtpCourierPhone, forKey: .vtpCourierPhone)
+        try c.encodeIfPresent(vtpCourierStatus, forKey: .vtpCourierStatus)
         // Nháp do app ghi: gửi cả null để "bỏ nhãn nháp" trên máy này cũng xoá trên máy chủ. Chỉ gửi khi đơn
         // từng có nháp, để đơn thường không mang thêm 6 trường rỗng.
         if draftCode != nil || draftAt != nil || draftHash != nil || draftError != nil {

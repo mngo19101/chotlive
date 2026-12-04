@@ -120,8 +120,8 @@ export function nativeShip(ship) {
   };
 }
 
-const VTP_TEXT_KEYS = ['vtpCode', 'vtpOldCode', 'vtpService', 'vtpStatusName', 'vtpKind', 'vtpNote', 'vtpError'];
-const VTP_NUM_KEYS = ['vtpFee', 'vtpCod', 'vtpGoods', 'vtpStatus', 'vtpStatusAt', 'vtpErrorAt', 'vtpEventAt'];
+const VTP_TEXT_KEYS = ['vtpCode', 'vtpOldCode', 'vtpService', 'vtpStatusName', 'vtpKind', 'vtpNote', 'vtpError', 'vtpLocation', 'vtpCourier', 'vtpCourierPhone'];
+const VTP_NUM_KEYS = ['vtpFee', 'vtpCod', 'vtpGoods', 'vtpStatus', 'vtpStatusAt', 'vtpErrorAt', 'vtpEventAt', 'vtpCourierStatus'];
 
 /**
  * `ship` gửi xuống app: thêm mã vận đơn và trạng thái Viettel Post do máy chủ ghi.

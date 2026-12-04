@@ -48,6 +48,11 @@ export function openDb(file) {
       PRIMARY KEY (user_id, code)
     );
     CREATE INDEX IF NOT EXISTS idx_vtp_waybills_time ON vtp_waybills (user_id, created_at);
+    CREATE TABLE IF NOT EXISTS vtp_events (
+      user_id TEXT NOT NULL, code TEXT NOT NULL, at INTEGER NOT NULL, status INTEGER NOT NULL,
+      status_name TEXT, location TEXT, note TEXT, employee TEXT, phone TEXT, received_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, code, status, at)
+    );
   `);
   migratePlainTokens(db);
   return db;
@@ -152,6 +157,43 @@ export function recordWaybill(db, userId, code, w = {}, now = Date.now()) {
     args.push(JSON.stringify(ids));
   }
   db.prepare(`UPDATE vtp_waybills SET ${sets.join(', ')} WHERE user_id = ? AND code = ?`).run(...args, userId, String(code));
+}
+
+/** Mỗi vận đơn giữ tối đa chừng này chặng hành trình (một đơn thường 8–15 chặng). */
+const MAX_VTP_EVENTS = 60;
+
+/**
+ * Ghi một chặng hành trình Viettel Post báo về (webhook). Trùng mã + trạng thái + giờ thì bỏ qua (Viettel Post gửi lại).
+ * `at`: giờ Viettel Post ghi cho chặng đó; không có thì giờ máy chủ nhận.
+ */
+export function recordVtpEvent(db, userId, code, ev, now = Date.now()) {
+  const at = Number(ev.at) > 0 ? Number(ev.at) : now;
+  const cut = (v, n) => (v ? String(v).slice(0, n) : null);
+  db.prepare(
+    `INSERT OR IGNORE INTO vtp_events (user_id, code, at, status, status_name, location, note, employee, phone, received_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(userId, String(code), at, Number(ev.status) || 0, cut(ev.statusName, 120), cut(ev.location, 200), cut(ev.note, 300),
+    cut(ev.employeeName, 80), cut(ev.employeePhone, 20), now);
+  db.prepare(
+    `DELETE FROM vtp_events WHERE user_id = ? AND code = ? AND rowid NOT IN (
+       SELECT rowid FROM vtp_events WHERE user_id = ? AND code = ? ORDER BY at DESC, received_at DESC LIMIT ?)`
+  ).run(userId, String(code), userId, String(code), MAX_VTP_EVENTS);
+}
+
+/** Hành trình một vận đơn, chặng mới nhất trước. */
+export function listVtpEvents(db, userId, code) {
+  return db
+    .prepare('SELECT * FROM vtp_events WHERE user_id = ? AND code = ? ORDER BY at DESC, received_at DESC LIMIT ?')
+    .all(userId, String(code), MAX_VTP_EVENTS)
+    .map((r) => ({
+      at: r.at,
+      status: r.status,
+      statusName: r.status_name || '',
+      location: r.location || '',
+      note: r.note || '',
+      employee: r.employee || '',
+      phone: r.phone || ''
+    }));
 }
 
 /** Sổ vận đơn của một tài khoản, mới nhất trước. `state` lọc theo trạng thái trong sổ. */
@@ -268,6 +310,7 @@ export function deleteUserData(db, userId) {
     for (const t of Object.values(TABLE_OF)) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
     db.prepare('DELETE FROM live_comments WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM vtp_waybills WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM vtp_events WHERE user_id = ?').run(userId);
   });
 }
 
