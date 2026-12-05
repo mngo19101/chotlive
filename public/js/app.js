@@ -2,7 +2,6 @@ import {
   state,
   save,
   addOrMergeOrder,
-  updateOrderStatus,
   removeOrder,
   addPrint,
   areSameCustomer,
@@ -293,86 +292,6 @@ renderThemeControls();
 /** Đơn vừa bấm xoá, còn trong 5 giây hoàn tác: ẩn khỏi danh sách, chưa xoá thật. */
 const hiddenOrderIds = new Set();
 
-/* ============================================================
-   Micro-interaction helpers
-   ============================================================ */
-
-/** Thêm hiệu ứng phản hồi nút bấm (bounce feedback) trên touch devices */
-function addBtnFeedback(el, cls = 'btn-feedback-flash') {
-  if (!el) return;
-  el.classList.remove(cls);
-  void el.offsetWidth; // force reflow để restart animation
-  el.classList.add(cls);
-  el.addEventListener('animationend', () => el.classList.remove(cls), { once: true });
-}
-
-/** Thêm hiệu ứng success pulse sau khi bấm In / Giao hàng */
-function addSuccessPulse(el) {
-  addBtnFeedback(el, 'btn-success-pulse');
-}
-
-/** Animate số đếm thay đổi (tick up/down) */
-function animateNumber(el, newValue, formatter) {
-  if (!el) return;
-  const oldText = el.textContent.trim();
-  const newText = formatter ? formatter(newValue) : String(newValue);
-  if (oldText === newText) return;
-  const direction = Number(String(newValue).replace(/[^0-9.-]/g, '')) >= Number(oldText.replace(/[^0-9.-]/g, '')) ? 'tick-up' : 'tick-down';
-  el.classList.remove('tick-up', 'tick-down');
-  void el.offsetWidth;
-  if (formatter) {
-    el.innerHTML = formatter(newValue);
-  } else {
-    el.textContent = newText;
-  }
-  el.classList.add('num-animate', direction);
-  el.addEventListener('animationend', () => el.classList.remove(direction), { once: true });
-}
-
-/** Chuyển đổi subview với hiệu ứng slide (forward / back) */
-function transitionSubview(hideEl, showEl, direction = 'forward') {
-  if (!hideEl || !showEl) {
-    if (hideEl) hideEl.style.display = 'none';
-    if (showEl) {
-      showEl.style.display = 'block';
-      showEl.classList.add(direction === 'forward' ? 'subview-enter' : 'subview-back-enter');
-      showEl.addEventListener('animationend', () => {
-        showEl.classList.remove('subview-enter', 'subview-back-enter');
-      }, { once: true });
-    }
-    return;
-  }
-  hideEl.classList.add('subview-exit');
-  hideEl.addEventListener('animationend', () => {
-    hideEl.classList.remove('subview-exit');
-    hideEl.style.display = 'none';
-    showEl.style.display = 'block';
-    showEl.classList.add(direction === 'forward' ? 'subview-enter' : 'subview-back-enter');
-    showEl.addEventListener('animationend', () => {
-      showEl.classList.remove('subview-enter', 'subview-back-enter');
-    }, { once: true });
-  }, { once: true });
-}
-
-/** Đóng dialog với hiệu ứng fade-out, sau đó mới thật sự close */
-function closeDialogAnimated(dialog) {
-  if (!dialog || !dialog.open) return;
-  dialog.classList.add('closing');
-  const onEnd = () => {
-    dialog.classList.remove('closing');
-    dialog.close();
-    dialog.removeEventListener('animationend', onEnd);
-  };
-  dialog.addEventListener('animationend', onEnd);
-  // fallback nếu animation không trigger (vd: dialog bị ẩn)
-  setTimeout(() => {
-    if (dialog.open) {
-      dialog.classList.remove('closing');
-      dialog.close();
-    }
-  }, 350);
-}
-
 function avatarInitial(name) {
   const p = String(name || '?').trim().split(/\s+/);
   if (p.length === 1) return p[0].slice(0, 2).toUpperCase();
@@ -513,11 +432,6 @@ function getLiveComments() {
   return state.comments;
 }
 
-function getSelectedCustomerUid() {
-  if (state.selectedCustomerUniqueId) return state.selectedCustomerUniqueId;
-  return isDemoAccount() ? 'linh.nguyen98' : state.customers?.[0]?.uniqueId || '';
-}
-
 function setSelectedCustomerUid(uid, shouldSync = true) {
   state.selectedCustomerUniqueId = uid;
   if (shouldSync) {
@@ -530,8 +444,6 @@ function renderSessionsOverview() {
   updateLiveDateLabel();
   const isDemo = isDemoAccount();
   const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-  const comments = getLiveComments();
-  const guests = Array.isArray(state.customers) ? state.customers : [];
   const orders = Array.isArray(state.orders) ? state.orders : [];
 
   if (isDemo) {
@@ -2249,14 +2161,6 @@ function orderRangeLabel() {
   if (orderDayFrom === addDays(today, -1)) return `Hôm qua · ${dayText(orderDayFrom)}${hours}`;
   return dayText(orderDayFrom) + hours;
 }
-const toDateInput = (t) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-const fromDateInput = (v) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
-  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
-};
 function setOrderRange(from, to = from) {
   orderDayFrom = Math.min(from, to);
   orderDayTo = Math.max(from, to);
