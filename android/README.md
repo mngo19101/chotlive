@@ -19,6 +19,15 @@ cd android
 
 File ra ở `android/app/build/outputs/apk/release/app-release.apk`.
 
+Bản release **dừng build ngay** (không ra APK) khi:
+
+- Thiếu `android/keystore.properties`, file đó thiếu dòng, hoặc không thấy file khoá nó trỏ tới. Xem mục [Khoá ký app](#khoá-ký-app).
+- Không đếm đúng được số bản dựng. Số bản dựng (`versionCode`) là số commit của repo, nên cần build từ bản clone đầy đủ có cài `git`. Bản clone nông (`git clone --depth ...`) đếm thiếu commit: chạy `git fetch --unshallow` trước. Muốn tự đặt số thì truyền `-PbuildNumber=...` (hoặc biến môi trường `CHOTLIVE_BUILD_NUMBER`). Số này phải **lớn hơn** số của bản đang cài trên máy khách.
+
+Hai lỗi này trước đây không báo gì mà vẫn ra APK, và APK đó không cài đè được lên app đang dùng.
+
+Chỉ để thử build release trên máy không có khoá, truyền thêm `-PallowDebugSigning=true`. APK ra sẽ ký bằng khoá debug: **không** gửi cho khách.
+
 ### Gắn sẵn địa chỉ server
 
 Mặc định app **không** gắn sẵn địa chỉ server, màn đăng nhập cho nhập tay. Muốn gắn sẵn, chọn một trong ba cách:
@@ -43,7 +52,16 @@ Mặc định app **không** gắn sẵn địa chỉ server, màn đăng nhập
 
 APK được ký bằng `android/release-key/chotlive.p12`, mật khẩu nằm trong `android/keystore.properties`. Hai file này **không** đưa lên git.
 
-**Hãy sao lưu cả hai file ra chỗ khác.** Mất khoá thì bản build sau không cài đè được lên app đang dùng: phải gỡ app cũ (mất dữ liệu chưa đồng bộ trên máy) rồi cài lại. Không có `keystore.properties` thì Gradle ký bằng khoá debug.
+**Hãy sao lưu cả hai file ra chỗ khác.** Mất khoá thì bản build sau không cài đè được lên app đang dùng: phải gỡ app cũ (mất dữ liệu chưa đồng bộ trên máy) rồi cài lại. Không có `keystore.properties` thì Gradle dừng build bản release, không ký bằng khoá debug nữa.
+
+`keystore.properties` cần đủ 4 dòng (đường dẫn tính từ thư mục `android/`):
+
+```properties
+storeFile=release-key/chotlive.p12
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
 
 ## Test
 
