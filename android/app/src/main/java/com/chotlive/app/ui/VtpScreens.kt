@@ -395,9 +395,12 @@ fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>, onDon
         Column(Modifier.fillMaxWidth().background(C.card)) {
             HairLine()
             Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (okList.isNotEmpty()) {
-                    PrimaryButton("In tem ${okList.size} vận đơn", icon = IconName.PRINTER, fontSize = 15f) {
-                        VtpLabelPrinter.printLabels(okList.map { it.code }, app, ui)
+                if (okList.isNotEmpty() && app.client.vtpConnected) {
+                    val codes = okList.map { it.code }
+                    val busy = codes.any { VtpLabelPrinter.printing.contains(it) }
+                    PrimaryButton(if (busy) "Đang in tem…" else "In tem ${okList.size} vận đơn", icon = IconName.PRINTER,
+                        fontSize = 15f, enabled = !busy) {
+                        VtpLabelPrinter.printLabels(codes, app, ui)
                     }
                 }
                 OutlineButton("Xong", Modifier.fillMaxWidth(), height = 52f) { if (onDone != null) onDone() else ui.dismissSheet() }

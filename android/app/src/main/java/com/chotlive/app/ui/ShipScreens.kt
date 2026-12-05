@@ -1397,7 +1397,7 @@ fun VtpExportSheet(openDetail: String? = null, embedded: Boolean = false, asShee
 
     fun matchesDraftFilter(g: Vtp.Group, f: Int) = draftFilterMatches(g, f, service)
 
-    /** Đẩy các khách đã chọn vào mục Đơn nháp trên Viettel Post, từ máy này. Chưa đăng nhập phần 2 thì mở màn đăng nhập. */
+    /** Đẩy các khách đã chọn vào mục Đơn nháp trên Viettel Post, từ máy này. Chưa đăng nhập phần 2 thì hỏi "Cần đăng nhập phần 2". */
     fun pushDrafts(list: List<Vtp.Group>) {
         if (list.isEmpty()) return
         // Máy chủ đã trả lời là phần 1 chưa "Đang chạy" (vtp null = chưa hỏi xong, không chặn nhầm):
@@ -1413,10 +1413,15 @@ fun VtpExportSheet(openDetail: String? = null, embedded: Boolean = false, asShee
         }
         if (!hub.current.loggedIn || hub.current.sessionExpired) {
             val expired = hub.current.sessionExpired
-            ui.dismissSheet()
-            ui.push(Route.VtpDraft)
-            ui.notify(if (expired) "Phiên Viettel Post trên máy này đã hết. Đăng nhập lại rồi đẩy nháp."
-                      else "Đăng nhập Viettel Post trên máy này (phần 2 · Đẩy nháp) rồi đẩy nháp.")
+            val lead = if (expired) "Phiên Viettel Post trên máy này đã hết. Đăng nhập lại ở Tôi › ViettelPost › phần 2 “Đẩy nháp” rồi đẩy nháp."
+                       else "Đẩy nháp cần đăng nhập Viettel Post trên máy này ở Tôi › ViettelPost › phần 2 “Đẩy nháp”."
+            val tail = if (api) "\n\nBạn vẫn có thể bấm “Lên vận đơn” ngay mà không cần đẩy nháp." else ""
+            // Hỏi trước như iPhone, không tự kéo sang trang đăng nhập: shop có thể lên vận đơn luôn.
+            ui.confirm = ConfirmItem(if (expired) "Cần đăng nhập lại phần 2" else "Cần đăng nhập phần 2", lead + tail,
+                "Đăng nhập phần 2", cancel = "Để sau", destructive = false) {
+                ui.dismissSheet()
+                ui.push(Route.VtpDraft)
+            }
             return
         }
         val svc = service
