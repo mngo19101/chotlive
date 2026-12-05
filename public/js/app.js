@@ -3773,7 +3773,11 @@ $('#detail-vtp-box')?.addEventListener('click', async (e) => {
   if (!btn || !code) return;
   const act = btn.dataset.vtpAct;
   if (act === 'print') return printVtpLabels([code]);
-  if (act === 'track') return window.open(vtpTrackUrl(code), '_blank');
+  if (act === 'track') {
+    // Từ 7/12/2026 Viettel Post ẩn SĐT, địa chỉ, tiền thu hộ trên trang theo dõi cho tới khi nhập mã PIN 6 số.
+    toast('Viettel Post có thể hỏi mã PIN 6 số để hiện SĐT, địa chỉ, tiền thu hộ', '🔒', 4500);
+    return window.open(vtpTrackUrl(code), '_blank');
+  }
   if (act === 'copy') {
     try {
       await navigator.clipboard.writeText(code);
