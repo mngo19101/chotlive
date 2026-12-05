@@ -3,8 +3,6 @@
  * Dành cho người Livestream: Không cần nhìn màn hình vẫn nghe được đơn vừa chốt!
  */
 
-let speechQueue = [];
-let isSpeaking = false;
 let audioCtx = null;
 
 function getAudioContext() {
@@ -99,24 +97,7 @@ export function playWarningSound() {
 /**
  * 4. ĐỌC ĐƠN HÀNG BẰNG GIỌNG NÓI TIẾNG VIỆT (TEXT-TO-SPEECH)
  */
-function readPriceInWords(price) {
-  const p = Number(price) || 0;
-  if (!p) return '';
-  if (p >= 1_000_000) {
-    const tr = Math.floor(p / 1_000_000);
-    const nghin = Math.round((p % 1_000_000) / 1000);
-    if (nghin > 0) return `${tr} triệu ${nghin} nghìn`;
-    return `${tr} triệu`;
-  }
-  if (p >= 1000) {
-    return `${Math.round(p / 1000)} nghìn`;
-  }
-  return `${p} đồng`;
-}
-
 export function stopSpeaking() {
-  speechQueue = [];
-  isSpeaking = false;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
