@@ -9,6 +9,7 @@
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "test": "node --test \"test/*.test.js\"",
+    "vtp:selftest": "node --test \"test/vtp-*.test.js\"",
     "backup:now": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs run",
     "backup:status": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs status",
     "backup:list": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs list",
