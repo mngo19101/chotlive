@@ -52,6 +52,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -274,6 +276,21 @@ private fun joinNote(parts: List<String>): String {
 
 private enum class ReviewPicker { EXTRAS, SPECIAL, NOTES }
 
+/**
+ * Bảng Duyệt đơn đang dở khi bấm Sửa địa chỉ hay Thêm / sửa sản phẩm. Bảng bị đóng để mở trang sửa, nên lưu các ô
+ * đã nhập ở đây theo mã đơn; mở lại bảng thì điền lại rồi xoá (giống ReviewResume bên iPhone).
+ */
+private object ReviewResume {
+    data class Form(
+        val checked: Set<String>, val pay: String, val payer: String, val depositText: String, val weightInput: String,
+        val lengthText: String, val widthText: String, val heightText: String, val codEdited: Boolean, val codText: String,
+        val valueEdited: Boolean, val valueText: String, val goodsText: String, val extras: List<String>,
+        val special: List<String>, val notePicks: List<String>, val noteOther: String,
+    )
+
+    val forms = HashMap<String, Form>()
+}
+
 private const val NO_ADDRESS_TEXT = "Viettel Post chưa đọc được địa chỉ khách nên chưa tính được giá. Nhập đủ số nhà, phường, tỉnh ở mục Người nhận rồi mở lại bảng này."
 
 /** Gõ tới đâu chèn dấu "." tới đó cho dễ đọc: "150000" → "150.000". */
@@ -299,23 +316,30 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
     val isSent = focus != null && !Vtp.state(focus).isPending
 
     val start = remember { ReviewStart(focus, pending, draftIds, preselect) }
-    var checked by remember { mutableStateOf(start.checked) }
-    var pay by remember { mutableStateOf(start.pay) }
-    var payer by remember { mutableStateOf(start.payer) }
-    var depositText by remember { mutableStateOf(start.deposit) }
-    var weightInput by remember { mutableStateOf(start.weight) }
-    var lengthText by remember { mutableStateOf(start.length) }
-    var widthText by remember { mutableStateOf(start.width) }
-    var heightText by remember { mutableStateOf(start.height) }
+    // Vừa sửa địa chỉ / sản phẩm xong quay lại: điền lại đúng những gì đã nhập trước khi bấm Sửa.
+    // COD và giá trị hàng chưa sửa tay thì tự cộng lại theo món mới.
+    val saved = remember { ReviewResume.forms.remove(orderId) }
+    var checked by remember {
+        // Đơn đã tick mà nay không còn chờ duyệt thì bỏ; không còn đơn nào thì giữ lựa chọn vừa nạp.
+        val still = saved?.checked?.intersect(pending.map { it.id }.toSet()) ?: emptySet()
+        mutableStateOf(still.ifEmpty { start.checked })
+    }
+    var pay by remember { mutableStateOf(saved?.pay ?: start.pay) }
+    var payer by remember { mutableStateOf(saved?.payer ?: start.payer) }
+    var depositText by remember { mutableStateOf(saved?.depositText ?: start.deposit) }
+    var weightInput by remember { mutableStateOf(saved?.weightInput ?: start.weight) }
+    var lengthText by remember { mutableStateOf(saved?.lengthText ?: start.length) }
+    var widthText by remember { mutableStateOf(saved?.widthText ?: start.width) }
+    var heightText by remember { mutableStateOf(saved?.heightText ?: start.height) }
     // Đã sửa tay ô COD: số sửa tay thắng số tự cộng cho tới khi bấm "Tự tính" hoặc đổi lựa chọn khác.
-    var codEdited by remember { mutableStateOf(start.manualCod != null) }
-    var codText by remember { mutableStateOf(start.manualCod?.let { groupedNumber(it) } ?: "") }
+    var codEdited by remember { mutableStateOf(saved?.codEdited ?: (start.manualCod != null)) }
+    var codText by remember { mutableStateOf(saved?.codText ?: (start.manualCod?.let { groupedNumber(it) } ?: "")) }
     // Giá trị đơn hàng: ô "Giá trị hàng" khai với Viettel Post. Mặc định là tổng tiền các đơn đang tick,
     // sửa tay được (khách cọc, giảm giá...). Không đổi tiền thu hộ.
-    var valueEdited by remember { mutableStateOf(start.manualGoods != null) }
-    var valueText by remember { mutableStateOf(start.manualGoods?.let { groupedNumber(it) } ?: "") }
+    var valueEdited by remember { mutableStateOf(saved?.valueEdited ?: (start.manualGoods != null)) }
+    var valueText by remember { mutableStateOf(saved?.valueText ?: (start.manualGoods?.let { groupedNumber(it) } ?: "")) }
     /** Tên hàng khi cài đặt Máy in để trống: bảng có ô nhập tên hàng cho từng lần duyệt. */
-    var goodsText by remember { mutableStateOf(start.goodsName) }
+    var goodsText by remember { mutableStateOf(saved?.goodsText ?: start.goodsName) }
 
     // Dịch vụ cộng thêm, tính chất hàng hóa đặc biệt và ghi chú vận đơn, chọn trong bảng con giống trang tạo đơn viettelpost.vn.
     var picker by remember { mutableStateOf<ReviewPicker?>(null) }
@@ -324,10 +348,10 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
     var templatesLoading by remember { mutableStateOf(false) }
     var templatesError by remember { mutableStateOf<String?>(null) }
     var extras by remember {
-        mutableStateOf(start.savedExtras?.let { VtpExtras.clean(it) }
+        mutableStateOf(saved?.extras ?: start.savedExtras?.let { VtpExtras.clean(it) }
             ?: if (!start.reviewed && settings.extrasRemember) VtpExtras.clean(settings.extrasDefault) else emptyList())
     }
-    var special by remember { mutableStateOf(start.special) }
+    var special by remember { mutableStateOf(saved?.special ?: start.special) }
     /** Đơn đã có ghi chú lưu từ lần duyệt trước: không tự tick mẫu "Mặc định chọn" của Viettel Post đè lên. */
     val noteSaved = start.savedNote != null
     val noteStart = remember {
@@ -335,8 +359,14 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
             focus?.customer?.address?.note ?: ""))
         VtpExtras.split(note, templates)
     }
-    var notePicks by remember { mutableStateOf(noteStart.first) }
-    var noteOther by remember { mutableStateOf(noteStart.second) }
+    var notePicks by remember { mutableStateOf(saved?.notePicks ?: noteStart.first) }
+    var noteOther by remember { mutableStateOf(saved?.noteOther ?: noteStart.second) }
+
+    /** Các ô đang nhập, để mở lại bảng sau khi sang trang sửa. */
+    fun snapshot() = ReviewResume.Form(
+        checked, pay, payer, depositText, weightInput, lengthText, widthText, heightText, codEdited, codText,
+        valueEdited, valueText, goodsText, extras, special, notePicks, noteOther,
+    )
     /** Giá từng dịch vụ cho đơn đang duyệt; null trong bảng là gói đang chọn không nhận dịch vụ đó. */
     var prices by remember { mutableStateOf(mapOf<String, Int?>()) }
     var pricesKey by remember { mutableStateOf("") }
@@ -490,10 +520,86 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
     /** Quay lại tab Chờ gửi (danh sách nháp nằm ngay trong tab); `open` thì mở lại Soát chi tiết của khách này. */
     fun backToDraft(open: Boolean) {
         val customerId = focus?.customer?.id
+        ui.onSheetClosed = null
         ui.tab = AppTab.ORDERS
         ui.ordersFilter = 2
         val still = customerId != null && Vtp.readyGroups(store.allOrders()).any { it.id == customerId }
         if (open && still) ui.present(0.42f) { VtpExportSheet(customerId, asSheet = true) } else ui.dismissSheet()
+    }
+
+    // Mở từ Soát chi tiết: đóng bảng này kiểu gì (kéo xuống, chạm nền, nút Back...) cũng về lại bảng Soát của khách đó,
+    // miễn khách còn ở Chờ gửi.
+    LaunchedEffect(Unit) {
+        val customerId = focus?.customer?.id
+        if (draftIds == null || customerId == null) return@LaunchedEffect
+        ui.onSheetClosed = {
+            if (Vtp.readyGroups(store.allOrders()).any { it.id == customerId }) {
+                ui.tab = AppTab.ORDERS
+                ui.ordersFilter = 2
+                ui.present(0.42f) { VtpExportSheet(customerId, asSheet = true) }
+            }
+        }
+    }
+
+    /** Sang trang Sửa địa chỉ: nhớ các ô đang nhập, sửa xong (Lưu hoặc quay lại) thì mở lại bảng này cho đơn này. */
+    fun editAddress(customerId: String) {
+        ReviewResume.forms[orderId] = snapshot()
+        val ids = draftIds
+        ui.resumeAfterPop { ui.present(0.42f) { ShipReviewSheet(orderId, ids) } }
+        // Sang trang sửa địa chỉ: không bật bảng Soát lên đè; sửa xong bảng này tự mở lại.
+        ui.onSheetClosed = null
+        ui.dismissSheet()
+        ui.push(Route.AddressEdit(customerId))
+    }
+
+    /** Sang trang Chỉnh sửa đơn (thêm, bớt, sửa giá món). Lưu hoặc quay lại thì mở lại bảng này, giữ các ô đang nhập. */
+    fun editItems(o: Order) {
+        ReviewResume.forms[orderId] = snapshot()
+        val id = orderId
+        val ids = draftIds
+        val customerId = o.customer.id
+        ui.resumeAfterPop {
+            // Bỏ hết món thì đơn bị xoá: mở lại theo đơn khác còn chờ duyệt của khách, không còn đơn nào thì thôi.
+            var target = id
+            if (store.order(id) == null) {
+                val next = Vtp.pendingOrders(customerId, store.allOrders()).lastOrNull()
+                if (next == null) {
+                    ReviewResume.forms.remove(id)
+                    return@resumeAfterPop
+                }
+                target = next.id
+                ReviewResume.forms.remove(id)?.let { ReviewResume.forms[target] = it }
+            }
+            val keep = ids?.filter { store.order(it) != null }?.toSet()
+            ui.present(0.42f) { ShipReviewSheet(target, keep) }
+        }
+        ui.onSheetClosed = null
+        ui.dismissSheet()
+        ui.push(Route.OrderEdit(o.id))
+    }
+
+    /** Xoá hẳn một đơn trong bảng. Còn đơn khác của khách thì bảng ở lại, hết đơn thì đóng. */
+    fun deleteOrder(o: Order) {
+        val rest = pending.filter { it.id != o.id }.map { it.id }
+        val draftCodes = listOfNotNull(o.ship?.draftCode?.takeIf { it.isNotEmpty() })
+        confirmDelete(o, store, ui) {
+            checked = checked - o.id
+            if (draftCodes.isNotEmpty()) {
+                ui.notify("Đã xoá đơn. Nháp ${draftCodes.joinToString(", ")} trên Viettel Post vẫn còn: đẩy lại nháp hoặc xoá nháp ở Soát chi tiết.")
+            }
+            val next = rest.lastOrNull()
+            if (next == null) {
+                ui.dismissSheet()
+            } else if (o.id == orderId) {
+                // Đơn đang mở bị xoá: mở lại bảng theo đơn còn lại, giữ các ô đang nhập.
+                ReviewResume.forms[next] = snapshot()
+                val ids = draftIds?.minus(o.id)
+                ui.present(0.42f) { ShipReviewSheet(next, ids) }
+            } else {
+                valueEdited = false
+                codEdited = false
+            }
+        }
     }
 
     fun apply(state: ShipState) {
@@ -514,6 +620,8 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
         if (draftIds != null) backToDraft(state == ShipState.READY) else ui.dismissSheet()
     }
 
+    // Nhớ chỗ đang cuộn ở bảng chính: mở bảng con (dịch vụ, ghi chú) rồi bấm Xong thì về đúng chỗ cũ.
+    val reviewScroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().height(sheetHeight(LocalSheetMaxHeight.current * 0.1f))) {
         val p = picker
         if (p != null && focus != null) {
@@ -669,7 +777,7 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
             return@Column
         }
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState())
+            Modifier.weight(1f).verticalScroll(reviewScroll)
                 .padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -684,7 +792,7 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
                         pending.forEachIndexed { i, o ->
                             if (i > 0) HairLine(Modifier.padding(start = 50.dp))
                             val on = checked.contains(o.id)
-                            ReviewOrderRow(o, on) {
+                            ReviewOrderRow(o, on, onEdit = { editItems(o) }, onDelete = { deleteOrder(o) }) {
                                 checked = if (on) checked - o.id else checked + o.id
                                 valueEdited = false
                                 codEdited = false
@@ -696,10 +804,7 @@ fun ShipReviewSheet(orderId: String, draftIds: Set<String>? = null, preselect: S
                     if (warn.isNotEmpty()) {
                         Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             T(warn.joinToString(" · "), 12.5f, BV.MEDIUM, C.red, Modifier.weight(1f, fill = false))
-                            T("Sửa", 12.5f, BV.BOLD, C.accent, Modifier.plainTap {
-                                ui.dismissSheet()
-                                ui.push(Route.AddressEdit(focus.customer.id))
-                            })
+                            T("Sửa", 12.5f, BV.BOLD, C.accent, Modifier.plainTap { editAddress(focus.customer.id) })
                         }
                     }
                 }
@@ -909,19 +1014,40 @@ private fun NextStepNote(icon: IconName, ink: Color, fill: Color, text: String) 
 }
 
 @Composable
-private fun ReviewOrderRow(o: Order, on: Boolean, onToggle: () -> Unit) {
+private fun ReviewOrderRow(o: Order, on: Boolean, onEdit: () -> Unit, onDelete: () -> Unit, onToggle: () -> Unit) {
     val st = Vtp.state(o)
     val title = if (st == ShipState.HOLD) "Đơn gom ${dayMonth(o.lastTs)}" else if (Clock.isToday(o.lastTs)) "Đơn hôm nay" else "Đơn ${dayMonth(o.lastTs)}"
     val sub = if (st == ShipState.HOLD) "Khách hẹn gom · ${o.productCount} sản phẩm"
     else "${timeText(o.lastTs)} · ${o.productCount} sản phẩm${if (st == ShipState.READY) " · đã duyệt" else ""}"
-    Row(Modifier.fillMaxWidth().height(60.dp).plainTap(onClick = onToggle).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        TickCircle(on)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            T(title, 15f, BV.BOLD, maxLines = 1)
-            T(sub, 12f, BV.MEDIUM, if (st == ShipState.HOLD) C.gomInk else C.muted, maxLines = 1)
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).fillMaxHeight().plainTap(onClick = onToggle).padding(start = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TickCircle(on)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T(title, 15f, BV.BOLD, maxLines = 1)
+                T(sub, 12f, BV.MEDIUM, if (st == ShipState.HOLD) C.gomInk else C.muted, maxLines = 1)
+            }
+            T(money(o.total), 15f, BV.HEAVY, if (on) C.ink else C.muted, maxLines = 1)
         }
-        T(money(o.total), 15f, BV.HEAVY, if (on) C.ink else C.muted, maxLines = 1)
+        // Sửa đúng đơn này: thêm/bớt/sửa giá món, hoặc xoá hẳn đơn.
+        Box(Modifier.fillMaxHeight().plainTap { menu = true }.padding(start = 10.dp, end = 12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.height(30.dp).capsule(C.field, C.line).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                T("Sửa", 13f, BV.BOLD, C.accent)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = C.card) {
+                DropdownMenuItem(
+                    text = { T("Thêm / sửa sản phẩm", 15f, BV.SEMIBOLD) },
+                    leadingIcon = { Icon(IconName.PENCIL, 17f, color = C.ink) },
+                    onClick = { menu = false; onEdit() },
+                )
+                DropdownMenuItem(
+                    text = { T("Xoá đơn này", 15f, BV.SEMIBOLD, C.red) },
+                    leadingIcon = { Icon(IconName.TRASH, 17f, color = C.red) },
+                    onClick = { menu = false; onDelete() },
+                )
+            }
+        }
     }
 }
 
@@ -1426,7 +1552,7 @@ fun VtpExportSheet(openDetail: String? = null, embedded: Boolean = false, asShee
             val pushed = VtpDraftBody.status(detail, service) is VtpDraftBody.Status.Pushed
             DraftDetail(detail, quote(detail), fee(detail), feeIsAccountPrice(detail), isQuoting(detail), service, sending,
                 canCreate = api || (pushed && hub.anyLoggedIn), approve = pushed && hub.anyLoggedIn,
-                inTab = embedded || asSheet, deleting = deletingDrafts,
+                inTab = embedded || asSheet, asSheet = asSheet, deleting = deletingDrafts,
                 onBack = { if (asSheet) ui.dismissSheet() else detailId = null },
                 onCreate = { create(listOf(detail)) }, onPush = { pushDrafts(listOf(detail)) }, onDelete = { deleteGroup(detail) },
                 priceNote = { AccountPriceNote(detail) },
@@ -1549,8 +1675,9 @@ fun VtpExportSheet(openDetail: String? = null, embedded: Boolean = false, asShee
                 val btnH = if (compact) 42f else 52f
                 Column(Modifier.fillMaxWidth().background(C.card)) {
                     HairLine()
-                    Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = if (compact) 10.dp else 14.dp,
-                        bottom = if (compact) 10.dp else 0.dp),
+                    // Chân Chờ gửi chừa 12 hở dưới để hai nút không sát thanh tab (giống iPhone).
+                    Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = if (compact) 9.dp else 14.dp,
+                        bottom = if (compact) 12.dp else 0.dp),
                         verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 14.dp)) {
                         if (picking) {
                             Column(Modifier.fillMaxWidth().cardStyle(14f)) {
@@ -1575,7 +1702,7 @@ fun VtpExportSheet(openDetail: String? = null, embedded: Boolean = false, asShee
                                     .padding(horizontal = if (compact) 11.dp else 12.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Box(Modifier.weight(1f, fill = false)) { T(serviceName, 14f, BV.BOLD, maxLines = 1) }
-                                    Icon(if (picking) IconName.CHEVRON_DOWN else IconName.CHEVRON_UP, 14f, color = C.muted)
+                                    Icon(if (picking) IconName.CHEVRON_UP else IconName.CHEVRON_DOWN, 14f, color = C.muted)
                                 }
                             }
                             if (compact) {
@@ -1789,11 +1916,11 @@ private fun DraftRow(
             }
             val contact = listOf(s.phone, s.address.line).filter { it.isNotEmpty() }.joinToString(" · ")
             if (embedded) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     T(contact, 12.5f, BV.MEDIUM, C.muted, Modifier.weight(1f), maxLines = if (compact) 1 else 4, lineHeight = 17f)
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(C.field).plainTap(onClick = onExpand),
-                        contentAlignment = Alignment.Center) {
-                        Icon(if (expanded) IconName.CHEVRON_UP else IconName.CHEVRON_DOWN, 12f, 2.4f, C.muted)
+                    // Mũi tên trơn như iPhone (không nền tròn), vùng bấm 30×20.
+                    Box(Modifier.offset(x = 6.dp).size(30.dp, 20.dp).plainTap(onClick = onExpand), contentAlignment = Alignment.Center) {
+                        Icon(if (expanded) IconName.CHEVRON_UP else IconName.CHEVRON_DOWN, 14f, color = C.muted)
                     }
                 }
             } else if (contact.isNotEmpty()) T(contact, 12.5f, BV.MEDIUM, C.muted, lineHeight = 17f)
@@ -1874,7 +2001,10 @@ private fun DraftDetail(
     /** Nút chính là duyệt nháp (giữ nguyên mã nháp) thay vì tạo vận đơn mới. */
     approve: Boolean,
     /** Mở từ tab Chờ gửi: nút "Quay lại" và có dòng Xoá đơn ở cuối. */
-    inTab: Boolean, deleting: Boolean,
+    inTab: Boolean,
+    /** Đang là bảng Soát chi tiết (mở từ tab Chờ gửi): sửa địa chỉ xong thì bật lại bảng này. */
+    asSheet: Boolean,
+    deleting: Boolean,
     onBack: () -> Unit, onCreate: () -> Unit, onPush: () -> Unit, onDelete: () -> Unit,
     priceNote: @Composable () -> Unit,
     draftBox: @Composable () -> Unit,
@@ -1902,6 +2032,11 @@ private fun DraftDetail(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     T(name, 16f, BV.BOLD, modifier = Modifier.weight(1f), maxLines = 1)
                     T("Sửa", 13f, BV.BOLD, C.accent, Modifier.plainTap {
+                        // Sửa xong (Lưu hoặc quay lại) thì bật lại bảng soát của khách này.
+                        if (asSheet) {
+                            val id = g.id
+                            ui.resumeAfterPop { ui.present(0.42f) { VtpExportSheet(id, asSheet = true) } }
+                        }
                         ui.dismissSheet()
                         ui.push(Route.AddressEdit(g.customer.id))
                     })

@@ -1,5 +1,7 @@
 package com.chotlive.app.ui
 
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -55,8 +57,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -71,7 +77,7 @@ import kotlin.math.roundToInt
 enum class AppTab(val title: String, val icon: IconName) {
     SALES("Doanh số", IconName.CHART),
     COMMENTS("Bình luận", IconName.MESSAGE_LINES),
-    CUSTOMERS("Khách\nhàng", IconName.USERS),
+    CUSTOMERS("Khách hàng", IconName.USERS),
     ORDERS("Đơn hàng", IconName.BAG),
     ME("Tài khoản", IconName.USER),
 }
@@ -106,8 +112,23 @@ class ConfirmItem(
 )
 
 class AppUI {
-    var tab by mutableStateOf(AppTab.SALES)
+    private val tabState = mutableStateOf(AppTab.SALES)
+    var tab: AppTab
+        get() = tabState.value
+        set(v) {
+            // Sang tab khác thì thôi, không bật lại bảng đang dở của tab cũ.
+            if (v != tabState.value) resume = null
+            tabState.value = v
+        }
     val path = mutableStateListOf<PathEntry>()
+    /** Bảng cần mở lại khi trang vừa đẩy vào được đóng (ví dụ Duyệt đơn → Sửa địa chỉ → Lưu). */
+    private var resume: Pair<Int, () -> Unit>? = null
+    private val main = Handler(Looper.getMainLooper())
+    /**
+     * Chạy một lần khi bảng đang mở bị đóng bằng bất kỳ cách nào (nút X, Quay lại, kéo xuống, chạm nền, nút Back).
+     * Bảng khác mở thay chỗ thì bỏ. Ví dụ: đóng "Sửa hàng & tiền" là về lại bảng Soát chi tiết.
+     */
+    var onSheetClosed: (() -> Unit)? = null
     var sheet by mutableStateOf<SheetItem?>(null); private set
     var alert by mutableStateOf<String?>(null)
     var confirm by mutableStateOf<ConfirmItem?>(null)
@@ -116,14 +137,40 @@ class AppUI {
     private var seq = 0L
 
     fun push(r: Route) { path.add(PathEntry(++seq, r)) }
-    fun pop() { if (path.isNotEmpty()) path.removeAt(path.lastIndex) }
-    fun popToRoot() { path.clear() }
+    fun pop() {
+        if (path.isNotEmpty()) path.removeAt(path.lastIndex)
+        runResumeIfBack()
+    }
+    fun popToRoot() {
+        path.clear()
+        runResumeIfBack()
+    }
+
+    /** Gọi ngay TRƯỚC khi đẩy một trang: trang đó đóng (Lưu hoặc quay lại) thì chạy `run`, thường là mở lại bảng cũ. */
+    fun resumeAfterPop(run: () -> Unit) { resume = path.size to run }
+
+    /** Bỏ việc mở lại bảng đang chờ (ví dụ chuyển thẳng sang trang khác). */
+    fun cancelResume() { resume = null }
+
+    private fun runResumeIfBack() {
+        val r = resume ?: return
+        if (path.size > r.first) return
+        resume = null
+        // Đợi trang trượt ra hết rồi mới kéo bảng lên, không chồng hai hoạt ảnh.
+        main.postDelayed({ r.second() }, 380)
+    }
 
     fun present(dim: Float = 0.45f, content: @Composable () -> Unit) {
+        onSheetClosed = null
         sheet = SheetItem(++seq, dim, content)
     }
 
-    fun dismissSheet() { sheet = null }
+    fun dismissSheet() {
+        val after = onSheetClosed
+        onSheetClosed = null
+        sheet = null
+        after?.invoke()
+    }
 
     /** Hiện thông báo nếu có nội dung. */
     fun notify(message: String?) { if (message != null) alert = message }
@@ -136,6 +183,22 @@ val LocalApp = staticCompositionLocalOf<ChotLiveApp> { error("App chưa được
 const val SHEET_DIM = 0.545f
 
 // MARK: - Gốc
+
+/** Bề ngang mẫu thiết kế: iPhone 393pt. Mọi số đo trong app (dp) viết theo bề ngang này. */
+const val DESIGN_WIDTH_DP = 393f
+
+/**
+ * Co / giãn cả giao diện theo bề ngang máy để trông đúng tỉ lệ như iPhone: máy rộng 360dp thì mọi thứ nhỏ đi
+ * ~8%, máy rộng 411dp thì to lên ~5%. Giới hạn 0,85–1,1 để máy tính bảng hay máy rất hẹp không bị to / nhỏ quá.
+ */
+@Composable
+private fun designDensity(): Density {
+    val base = LocalDensity.current
+    val conf = LocalConfiguration.current
+    val widthDp = minOf(conf.screenWidthDp, conf.screenHeightDp).toFloat()
+    val factor = if (widthDp > 0) (widthDp / DESIGN_WIDTH_DP).coerceIn(0.85f, 1.1f) else 1f
+    return remember(base.density, base.fontScale, factor) { Density(base.density * factor, base.fontScale) }
+}
 
 @Composable
 fun RootView(app: ChotLiveApp, onDarkChange: (Boolean) -> Unit) {
@@ -150,7 +213,7 @@ fun RootView(app: ChotLiveApp, onDarkChange: (Boolean) -> Unit) {
     val scheme = if (dark) darkColorScheme(primary = palette.orangeDeep, surface = palette.card, background = palette.bg)
     else lightColorScheme(primary = palette.orangeDeep, surface = palette.card, background = palette.bg)
 
-    CompositionLocalProvider(LocalPalette provides palette, LocalApp provides app) {
+    CompositionLocalProvider(LocalPalette provides palette, LocalApp provides app, LocalDensity provides designDensity()) {
         MaterialTheme(colorScheme = scheme) {
             Box(Modifier.fillMaxSize().background(palette.bg)) {
                 if (app.client.loggedIn) {
@@ -204,7 +267,9 @@ fun MainShell(app: ChotLiveApp) {
         val openSupport = app.openSupportRequest
         LaunchedEffect(openSupport) {
             if (openSupport > 0) {
+                ui.onSheetClosed = null
                 ui.dismissSheet()
+                ui.cancelResume()
                 ui.tab = AppTab.ME
                 ui.path.clear()
                 ui.push(Route.Help)
@@ -298,25 +363,53 @@ private fun TabsContainer(ui: AppUI) {
     }
 }
 
-/** Thanh tab theo mẫu: 5 cột đều, nhãn "Khách hàng" xuống dòng. */
+/**
+ * Thanh tab theo mẫu (giống iPhone 1.4.15), nhãn một dòng.
+ * Khoảng trống giữa các nhãn bằng nhau và bằng lề hai bên (chia theo bề rộng chữ, không chia cột đều).
+ */
 @Composable
 fun TabBar(selection: AppTab, onSelect: (AppTab) -> Unit) {
     Column(Modifier.fillMaxWidth().background(C.tabBar)) {
         HairLine()
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp)) {
+        EvenGapRow(Modifier.fillMaxWidth().padding(top = 4.5.dp).height(60.dp)) {
             for (t in AppTab.entries) {
                 val active = selection == t
                 Column(
-                    Modifier.weight(1f).fillMaxSize().plainTap { onSelect(t) },
+                    Modifier.fillMaxSize().plainTap { onSelect(t) },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(4.6.dp, Alignment.CenterVertically),
                 ) {
-                    Icon(t.icon, 22f, color = if (active) C.accent else C.muted)
-                    T(t.title, 11f, BV.SEMIBOLD, if (active) C.accent else C.muted, align = TextAlign.Center, lineHeight = 12.5f)
+                    Icon(t.icon, 21.85f, color = if (active) C.accent else C.muted)
+                    T(t.title, 11.4f, BV.SEMIBOLD, if (active) C.accent else C.muted, align = TextAlign.Center, maxLines = 1)
                 }
             }
         }
         Box(Modifier.navigationBarsPadding())
+    }
+}
+
+/**
+ * Xếp các tab sao cho khe giữa các nhãn bằng nhau và bằng lề hai bên.
+ * Mỗi tab được giao cả nửa khe hai bên, nên bấm vào khe vẫn trúng tab gần nhất (không có chỗ chết).
+ */
+@Composable
+private fun EvenGapRow(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val widths = measurables.map { it.maxIntrinsicWidth(height) }
+        val n = measurables.size
+        val gap = if (n == 0) 0 else maxOf((width - widths.sum()) / (n + 1), 0)
+        val placeables = measurables.mapIndexed { i, m ->
+            m.measure(Constraints.fixed(widths[i] + gap, height))
+        }
+        layout(width, height) {
+            var x = gap / 2
+            for (p in placeables) {
+                p.place(x, 0)
+                x += p.width
+            }
+        }
     }
 }
 
