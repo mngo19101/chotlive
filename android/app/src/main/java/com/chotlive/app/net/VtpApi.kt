@@ -5,6 +5,7 @@ import com.chotlive.app.data.asObj
 import com.chotlive.app.data.bool
 import com.chotlive.app.data.num
 import com.chotlive.app.data.obj
+import com.chotlive.app.model.VtpExtras
 import com.chotlive.app.model.VtpQuote
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -82,6 +83,12 @@ private fun quoteFrom(d: JsonObject): VtpQuote {
 
 val LiveClient.vtpConnected: Boolean get() = vtp?.connected == true
 
+/**
+ * Phần 1 "Đang chạy": đã lưu token VÀ Viettel Post đã báo trạng thái đơn về qua webhook ít nhất một lần.
+ * Phần 2 (Đẩy nháp) chỉ mở khi phần 1 chạy, vì app cần trạng thái Viettel Post trả về để biết đơn đi tới đâu.
+ */
+val LiveClient.vtpRunning: Boolean get() = vtpConnected && vtp?.lastHookAt != null
+
 private fun errorText(r: Pair<Int, JsonObject>?, fallback: String): String {
     r ?: return "Không kết nối được máy chủ ChốtLive. Kiểm tra mạng rồi thử lại."
     if (r.first == 404) return "Máy chủ ChốtLive chưa có tính năng Viettel Post. Cập nhật máy chủ rồi thử lại."
@@ -149,6 +156,23 @@ suspend fun LiveClient.vtpQuote(service: String, groups: List<JsonObject>): Pair
     r.second.arr("results")?.forEach { e ->
         val d = e.asObj() ?: return@forEach
         d.text("key")?.let { out[it] = quoteFrom(d) }
+    }
+    return null to out
+}
+
+/**
+ * Bảng dịch vụ cộng thêm: giá từng dịch vụ (đã gồm VAT) cho đúng đơn đang duyệt và gói đang chọn.
+ * Giá null: gói này Viettel Post không nhận dịch vụ đó (mã có trong map). Chưa tạo đơn nào.
+ */
+suspend fun LiveClient.vtpExtraPrices(service: String, group: JsonObject): Pair<String?, Map<String, Int?>> {
+    val r = apiCall("/api/vtp/extras", "POST", buildJsonObject { put("service", service); put("group", group) }, 40)
+    if (r == null || r.first != 200) return errorText(r, "Không hỏi được giá dịch vụ") to emptyMap()
+    val raw = r.second.obj("prices") ?: JsonObject(emptyMap())
+    val out = LinkedHashMap<String, Int?>()
+    for (svc in VtpExtras.all) {
+        val v = raw[svc.code] ?: continue
+        // null là gói không nhận dịch vụ này.
+        out[svc.code] = (v as? JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.toDoubleOrNull()?.toInt()
     }
     return null to out
 }

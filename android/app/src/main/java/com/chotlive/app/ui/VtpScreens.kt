@@ -37,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.chotlive.app.ChotLiveApp
+import com.chotlive.app.print.TicketRenderer
+import com.chotlive.app.print.VtpLabelRender
 import com.chotlive.app.model.Clock
 import com.chotlive.app.model.Order
 import com.chotlive.app.model.OrderStatus
@@ -62,13 +64,57 @@ import kotlinx.coroutines.launch
 // MARK: - In tem / theo dõi
 
 object VtpActions {
+    /**
+     * In tem các vận đơn thẳng ra máy in (giống VtpLabelPrinter.printLabels bên iPhone): lấy PDF tem theo khổ đã chọn,
+     * vẽ đúng khổ giấy máy in rồi gửi ESC/POS. Chưa chọn máy in thì hỏi có mở tem trên trình duyệt (cách cũ) không.
+     */
     fun printLabels(codes: List<String>, app: ChotLiveApp, ui: AppUI) {
-        if (codes.isEmpty()) return
+        val list = codes.filter { it.isNotEmpty() }.distinct()
+        if (list.isEmpty()) return
+        val labels = app.labels
+        val size = app.settings.vtpLabelSize
+
+        if (!app.printer.hasPrinter) {
+            ui.confirm = ConfirmItem("Chưa kết nối máy in",
+                "Kết nối máy in ở Tôi › Máy in để bấm In tem là in ra luôn. Hoặc mở tem Viettel Post để in bằng cách khác.",
+                "Mở tem", cancel = "Để sau", destructive = false) {
+                app.scope.launch {
+                    val (error, url) = app.client.vtpPrintUrl(list, size)
+                    if (error != null) return@launch ui.notify(error)
+                    if (url == null) return@launch ui.notify("Viettel Post chưa trả về link in tem. Thử lại sau ít phút.")
+                    openUrl(app, url, ui)
+                }
+            }
+            return
+        }
+
+        if (!labels.begin(list)) return
         app.scope.launch {
-            val (error, url) = app.client.vtpPrintUrl(codes, app.settings.vtpLabelSize)
-            if (error != null) return@launch ui.notify(error)
-            if (url == null) return@launch ui.notify("Viettel Post chưa trả về link in tem. Thử lại sau ít phút.")
-            openUrl(app, url, ui)
+            try {
+                val (error, url) = app.client.vtpPrintUrl(list, size)
+                if (error != null) return@launch ui.notify(error)
+                if (url == null) return@launch ui.notify("Không lấy được tem Viettel Post.")
+                val data = labels.download(url) ?: return@launch ui.notify("Không tải được tem Viettel Post. Kiểm tra mạng rồi thử lại.")
+                if (!VtpLabelRender.isPDF(data)) {
+                    // Viettel Post trả trang web (link hết hạn, lỗi…) chứ không phải tem: không in trang đó ra giấy.
+                    ui.notify("Viettel Post chưa trả tem dạng in được nên chưa in thẳng. Đã mở tem để bạn xem và in.")
+                    openUrl(app, url, ui)
+                    return@launch
+                }
+                val pages = labels.pages(data, app.settings.paperWidth)
+                if (pages.isEmpty()) return@launch ui.notify("Tem Viettel Post trống, chưa in được. Thử lại sau ít phút.")
+                pages.forEachIndexed { i, page ->
+                    val bytes = TicketRenderer.escpos(page)
+                    page.recycle()
+                    app.printer.sendAndWait(bytes)?.let { e ->
+                        pages.drop(i + 1).forEach { it.recycle() }
+                        return@launch ui.notify(if (i == 0) "Chưa in được tem. $e" else "Mới in được $i/${pages.size} tem. $e")
+                    }
+                }
+                labels.remember(list)
+            } finally {
+                labels.end(list)
+            }
         }
     }
 
@@ -90,13 +136,24 @@ object VtpActions {
         null
     }
 
-    private fun openUrl(context: Context, url: String, ui: AppUI) {
+    fun openUrl(context: Context, url: String, ui: AppUI) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             ui.notify("Không mở được trình duyệt trên máy này.")
         }
     }
+}
+
+/** Nút in tem một vận đơn: cam khi chưa in, trắng sau khi đã in tem trên máy này ("In lại tem"). */
+@Composable
+fun VtpLabelButton(code: String, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val ui = LocalAppUI.current
+    val busy = app.labels.isPrinting(code)
+    val done = app.labels.isPrinted(code)
+    OutlineButton(if (busy) "Đang in…" else if (done) "In lại tem" else "In tem", modifier, IconName.PRINTER, filled = !done,
+        enabled = !busy) { VtpActions.printLabels(listOf(code), app, ui) }
 }
 
 private const val NEED_TOKEN = "Chưa kết nối Viettel Post. Vào Tôi › ViettelPost để dán token."
@@ -168,7 +225,8 @@ fun VtpConnectScreen(
         }
     }
 
-    LaunchedEffect(Unit) { if (client.vtp == null) client.refreshVtp() }
+    // Hỏi lại mỗi lần mở: webhook vừa chạy thì phần 1 hiện "Đang chạy" và phần 2 mở khoá ngay.
+    LaunchedEffect(Unit) { client.refreshVtp() }
     LaunchedEffect(client.vtpConnected) { if (client.vtpConnected && senders.isEmpty()) loadSenders() }
 
     SubPage("Kết nối ViettelPost") {
@@ -392,8 +450,11 @@ fun VtpResultView(groups: List<Vtp.Group>, results: List<VtpCreateResult>) {
             HairLine()
             Column(Modifier.padding(start = Metrics.GUTTER.dp, end = Metrics.GUTTER.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (okList.isNotEmpty()) {
-                    PrimaryButton("In tem ${okList.size} vận đơn", icon = IconName.PRINTER, fontSize = 15f) {
-                        VtpActions.printLabels(okList.map { it.code }, app, ui)
+                    val codes = okList.map { it.code }
+                    val busy = codes.any { app.labels.isPrinting(it) }
+                    PrimaryButton(if (busy) "Đang in tem…" else "In tem ${okList.size} vận đơn", icon = IconName.PRINTER, fontSize = 15f,
+                        enabled = !busy) {
+                        VtpActions.printLabels(codes, app, ui)
                     }
                 }
                 OutlineButton("Xong", Modifier.fillMaxWidth(), height = 52f) { ui.dismissSheet() }
@@ -524,7 +585,7 @@ fun VtpOrderBox(order: Order) {
             s?.exportedAt?.let { InfoLine("Tạo vận đơn", "${dayMonth(it)} ${timeText(it)}") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlineButton("In tem", Modifier.weight(1f), IconName.PRINTER, filled = true) { VtpActions.printLabels(listOf(code), app, ui) }
+            VtpLabelButton(code, Modifier.weight(1f))
             OutlineButton("Theo dõi", Modifier.weight(1f), IconName.TRUCK) { VtpActions.track(code, app, ui) }
         }
         // Vận đơn sai địa chỉ chờ huỷ: chỉ cần nút Huỷ vận đơn ở dưới, không phải phát lại / duyệt hoàn.

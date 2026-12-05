@@ -171,12 +171,37 @@ class VtpTest {
         assertEquals(22, rows[6].size)
         val row = rows[7]
         assertEquals(22, row.size)
-        assertEquals(Vtp.Cell.Text("HD05+HD08"), row[1])
+        assertNull("cột Mã đơn hàng để trống", row[1])
         assertEquals(Vtp.Cell.Text("12 Trần Thái Tông, Phường Cầu Giấy, TP.Hà Nội"), row[4])
         assertEquals(Vtp.Cell.Text("Quần áo"), row[5])
         assertEquals(Vtp.Cell.Number(320_000), row[9])
         assertEquals(Vtp.Cell.Text("VSL9"), row[12])
         assertEquals(Vtp.Cell.Text("Người nhận trả"), row[18])
+    }
+
+    @Test
+    fun goodsNameFromSettingOrReview() {
+        val named = ShipInfo(state = "ready", pay = "cod", goodsName = "  Giày   dép ")
+        val lines = listOf(Vtp.Line(100_000, 1, named))
+        // Cài đặt có tên hàng: dùng tên cài đặt, bỏ qua tên nhập lúc duyệt.
+        assertEquals("Mỹ phẩm", Vtp.summarize(lines, null, "A", goodsSetting = "Mỹ phẩm").goodsName)
+        // Cài đặt để trống: lấy tên nhập lúc duyệt, gọn khoảng trắng.
+        val fromReview = Vtp.summarize(lines, null, "A", goodsSetting = "")
+        assertEquals("Giày dép", fromReview.goodsName)
+        assertFalse(fromReview.problems.contains(Vtp.GOODS_NAME_MISSING))
+        // Cài đặt để trống mà chưa nhập: báo thiếu tên hàng.
+        val none = Vtp.summarize(listOf(Vtp.Line(100_000, 1, ShipInfo(state = "ready"))), null, "A", goodsSetting = "")
+        assertEquals("", none.goodsName)
+        assertTrue(none.problems.contains(Vtp.GOODS_NAME_MISSING))
+        // Mặc định (chưa đổi cài đặt): "Quần áo".
+        assertEquals(Vtp.DEFAULT_GOODS_NAME, Vtp.summarize(lines, null, "A", goodsSetting = Vtp.DEFAULT_GOODS_NAME).goodsName)
+    }
+
+    @Test
+    fun goodsNameSurvivesJson() {
+        val s = ShipInfo(state = "ready", goodsName = "Giày dép")
+        val back = AppJson.decodeFromString(ShipInfo.serializer(), AppJson.encodeToString(ShipInfo.serializer(), s))
+        assertEquals("Giày dép", back.goodsName)
     }
 
     @Test
@@ -289,7 +314,8 @@ class VtpTest {
         val p = VtpTrack.payload(g, 1_800_000_000_000)
         assertEquals(JsonPrimitive("lan.anh"), p["key"])
         assertEquals(JsonArray(listOf(JsonPrimitive("a-1"), JsonPrimitive("b-1"))), p["itemIds"])
-        assertEquals(JsonPrimitive("HDa+HDb"), p["ref"])
+        assertNull("không gửi mã đơn HD", p["ref"])
+        assertEquals(JsonPrimitive("Quần áo"), p["goodsName"])
         assertEquals(JsonPrimitive(180_000), p["cod"])
         assertEquals(JsonPrimitive(200_000), p["goods"])
         assertEquals(JsonPrimitive("0912345678"), p["phone"])
@@ -298,10 +324,7 @@ class VtpTest {
         assertEquals(JsonPrimitive(g.summary.address.line), p["address"])
         assertNull(p["size"])
 
-        // Vận đơn cũ đã huỷ: thêm hậu tố để Viettel Post nhận lại mã đơn.
         val c = order("c", ship = ShipInfo(state = "ready", pay = "cod", vtpOldCode = "156288120034", vtpKind = "cancelled"))
-        val p2 = VtpTrack.payload(Vtp.readyGroups(listOf(c))[0])
-        assertTrue((p2["ref"] as JsonPrimitive).content.startsWith("HDc-"))
         assertEquals("156288120034", VtpTrack.cancelledCode(c))
     }
 

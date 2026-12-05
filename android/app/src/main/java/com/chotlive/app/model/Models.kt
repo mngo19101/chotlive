@@ -123,6 +123,12 @@ data class ShipInfo(
     val lengthCm: Int? = null,
     val widthCm: Int? = null,
     val heightCm: Int? = null,
+    /** Tên hàng hoá nhập ở bảng Duyệt đơn, chỉ dùng khi tên hàng mặc định trong cài đặt Máy in để trống. */
+    val goodsName: String? = null,
+    /** Mã dịch vụ cộng thêm chọn ở bảng Duyệt đơn ("GBH,GDK"), xem VtpExtras. */
+    val extras: String? = null,
+    /** Ghi chú đơn hàng chọn ở bảng Duyệt đơn (mẫu Viettel Post + nội dung khác); null là dùng ghi chú giao hàng của khách. */
+    val orderNote: String? = null,
     // Vận đơn Viettel Post tạo qua API: máy chủ ghi, app chỉ đọc (gửi lên máy chủ cũng bỏ qua).
     val vtpCode: String? = null,
     /** Mã vận đơn đã huỷ, để tra lại; đơn về Chờ gửi. */

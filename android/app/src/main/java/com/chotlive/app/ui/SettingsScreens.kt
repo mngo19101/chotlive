@@ -47,6 +47,7 @@ import com.chotlive.app.data.AccountAccess
 import com.chotlive.app.data.AppearanceMode
 import com.chotlive.app.data.AuthStorage
 import com.chotlive.app.model.LiveComment
+import com.chotlive.app.model.Vtp
 import com.chotlive.app.model.initialsOf
 import com.chotlive.app.net.vtpConnected
 import com.chotlive.app.print.NearbyDevice
@@ -388,6 +389,14 @@ fun PrinterScreen() {
                     shopName = it
                     settings.updateShopName(it)
                 })
+            }
+            Column(Modifier.fillMaxWidth().cardStyle(20f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                T("Tên hàng hoá", 15f, BV.BOLD)
+                LabeledField("Tên hàng trên vận đơn Viettel Post", "Để trống: nhập khi duyệt đơn", settings.goodsName,
+                    { settings.updateGoodsName(it) })
+                T(if (Vtp.cleanGoods(settings.goodsName).isEmpty()) "Đang để trống: mỗi lần duyệt đơn sẽ có ô nhập tên hàng."
+                  else "Mọi vận đơn ghi tên hàng này. Xoá trống nếu muốn nhập riêng ở mỗi lần duyệt đơn.",
+                    12.5f, BV.MEDIUM, C.muted, lineHeight = 17f)
             }
         }
     }

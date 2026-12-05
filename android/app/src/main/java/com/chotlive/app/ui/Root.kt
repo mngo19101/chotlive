@@ -71,7 +71,7 @@ import kotlin.math.roundToInt
 enum class AppTab(val title: String, val icon: IconName) {
     SALES("Doanh số", IconName.CHART),
     COMMENTS("Bình luận", IconName.MESSAGE_LINES),
-    CUSTOMERS("Khách\nhàng", IconName.USERS),
+    CUSTOMERS("Khách hàng", IconName.USERS),
     ORDERS("Đơn hàng", IconName.BAG),
     ME("Tôi", IconName.USER),
 }
@@ -96,7 +96,14 @@ sealed interface Route {
 
 class PathEntry(val key: Long, val route: Route)
 class SheetItem(val id: Long, val dim: Float, val content: @Composable () -> Unit)
-class ConfirmItem(val title: String, val message: String, val action: String, val run: () -> Unit)
+class ConfirmItem(
+    val title: String, val message: String, val action: String,
+    /** Chữ nút đóng thông báo. */
+    val cancel: String = "Huỷ",
+    /** Nút làm việc tô đỏ (xoá, đăng xuất…). false cho nút thường như "Đăng nhập phần 2". */
+    val destructive: Boolean = true,
+    val run: () -> Unit,
+)
 
 class AppUI {
     var tab by mutableStateOf(AppTab.SALES)
@@ -241,12 +248,12 @@ fun MainShell(app: ChotLiveApp) {
                 containerColor = C.card,
                 title = { T(item.title, 18f, BV.BOLD) },
                 text = { T(item.message, 14f, BV.MEDIUM, C.muted) },
-                dismissButton = { TextButton(onClick = { ui.confirm = null }) { T("Huỷ", 15f, BV.BOLD, C.ink) } },
+                dismissButton = { TextButton(onClick = { ui.confirm = null }) { T(item.cancel, 15f, BV.BOLD, C.ink) } },
                 confirmButton = {
                     TextButton(onClick = {
                         ui.confirm = null
                         item.run()
-                    }) { T(item.action, 15f, BV.BOLD, C.red) }
+                    }) { T(item.action, 15f, BV.BOLD, if (item.destructive) C.red else C.accent) }
                 },
             )
         }
@@ -287,12 +294,12 @@ private fun TabsContainer(ui: AppUI) {
     }
 }
 
-/** Thanh tab theo mẫu: 5 cột đều, nhãn "Khách hàng" xuống dòng. */
+/** Thanh tab theo mẫu: 5 cột đều, nhãn một dòng (gọn hơn bản cũ khoảng 15%). */
 @Composable
 fun TabBar(selection: AppTab, onSelect: (AppTab) -> Unit) {
     Column(Modifier.fillMaxWidth().background(C.tabBar)) {
         HairLine()
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp)) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
             for (t in AppTab.entries) {
                 val active = selection == t
                 Column(
@@ -300,8 +307,9 @@ fun TabBar(selection: AppTab, onSelect: (AppTab) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
-                    Icon(t.icon, 22f, color = if (active) C.accent else C.muted)
-                    T(t.title, 11f, BV.SEMIBOLD, if (active) C.accent else C.muted, align = TextAlign.Center, lineHeight = 12.5f)
+                    Icon(t.icon, 21f, color = if (active) C.accent else C.muted)
+                    T(t.title, 10.5f, BV.SEMIBOLD, if (active) C.accent else C.muted, align = TextAlign.Center, maxLines = 1,
+                        shrink = true, minScale = 0.85f)
                 }
             }
         }

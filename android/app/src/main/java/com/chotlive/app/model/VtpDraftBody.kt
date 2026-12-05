@@ -38,7 +38,7 @@ object VtpDraftBody {
         val weight = maxOf(1, s.weightG)
         return buildJsonObject {
             put("ORDER_NUMBER", "")
-            put("ORDER_REFERENCE", reference(g))
+            put("ORDER_REFERENCE", "")
             put("ORDER_TYPE", 1)
             put("TYPE", 12)
             put("DELIVERY_DATE", VtpDraftClient.dateText(now))
@@ -62,7 +62,7 @@ object VtpDraftBody {
             put("RECEIVER_WARD", place.ward)
             put("RECEIVER_LATITUDE", 0)
             put("RECEIVER_LONGITUDE", 0)
-            put("PRODUCT_NAME", Vtp.GOODS_NAME)
+            put("PRODUCT_NAME", clip(s.goodsName))
             put("PRODUCT_DESCRIPTION", "")
             put("PRODUCT_QUANTITY", quantity)
             put("PRODUCT_PRICE", s.goods)
@@ -73,7 +73,8 @@ object VtpDraftBody {
             put("PRODUCT_TYPE", "HH")
             put("ORDER_PAYMENT", payment(s.cod, s.senderPays))
             put("ORDER_SERVICE", svc)
-            put("ORDER_SERVICE_ADD", "")
+            // Dịch vụ cộng thêm chọn ở bảng Duyệt đơn (Khai giá, Đồng kiểm…), mã cách nhau dấu phẩy như web.
+            put("ORDER_SERVICE_ADD", s.extras.joinToString(","))
             put("ORDER_VOUCHER", "")
             put("ORDER_NOTE", clip(s.note))
             put("DELIVERY_CODE", -1)
@@ -82,7 +83,7 @@ object VtpDraftBody {
                 "MONEY_FEEOTHER", "MONEY_TOTALVAT", "MONEY_TOTAL")) put(k, 0)
             put("LIST_ITEM", JsonArray(listOf(buildJsonObject {
                 put("ORDER_NUMBER_ITEM", 1)
-                put("PRODUCT_NAME", Vtp.GOODS_NAME)
+                put("PRODUCT_NAME", clip(s.goodsName))
                 put("PRODUCT_QUANTITY", quantity)
                 put("PRODUCT_WEIGHT", weight)
                 put("PRODUCT_PRICE", s.goods)
@@ -91,14 +92,6 @@ object VtpDraftBody {
             put("REMOVE_PICKUP_DATE", true)
             put("XMG_EXTRA_MONEY", 0)
         }
-    }
-
-    private val badRef = Regex("[^A-Za-z0-9_+-]+")
-
-    /** Mã đơn ChốtLive của các đơn trong nháp (giống cột "Mã đơn hàng" file Excel), tối đa 50 ký tự. */
-    fun reference(g: Vtp.Group): String {
-        val codes = g.orders.mapNotNull { it.code }.filter { it.isNotEmpty() }.joinToString("+")
-        return badRef.replace(codes, "-").take(50)
     }
 
     /** Viettel Post giới hạn 150 BYTE: cắt theo byte, không cắt giữa ký tự. */
@@ -122,18 +115,22 @@ object VtpDraftBody {
 
     /**
      * Băm những gì quyết định nội dung nháp: người nhận, địa chỉ, tiền, ai trả cước, cân nặng, kích thước,
-     * dịch vụ, ghi chú và danh sách đơn. Đổi một trong số đó là nháp trên Viettel Post đã cũ. Cùng cách băm
+     * dịch vụ, dịch vụ cộng thêm, ghi chú, tên hàng và danh sách đơn. Đổi một trong số đó là nháp trên Viettel Post đã cũ. Cùng cách băm
      * với iPhone để nháp đẩy từ máy này vẫn được máy kia coi là khớp.
      */
     fun hash(g: Vtp.Group, service: String): String {
         // Bản tạm tính (chưa áp cước thật): cước Viettel Post báo về sau không làm nháp vừa đẩy bị coi là cũ.
         val s = g.baseSummary ?: g.summary
         val size = s.size?.let { "${it.first}x${it.second}x${it.third}" } ?: ""
-        val parts = listOf(
+        val parts = mutableListOf(
             s.receiver, s.phone, s.address.line, s.goods.toString(), s.cod.toString(), if (s.senderPays) "S" else "R",
             s.weightG.toString(), size, maxOf(1, s.qty).toString(), service.ifEmpty { Vtp.DEFAULT_SERVICE }, s.note,
             g.orders.map { it.id }.sorted().joinToString(","),
         )
+        // Tên hàng mặc định không đưa vào băm: nháp đẩy trước khi có cài đặt tên hàng vẫn còn khớp.
+        if (s.goodsName != Vtp.DEFAULT_GOODS_NAME) parts += s.goodsName
+        // Dịch vụ cộng thêm cũng vậy: chỉ đưa vào băm khi có chọn, nháp đẩy trước khi có tính năng này vẫn khớp.
+        if (s.extras.isNotEmpty()) parts += "+" + s.extras.joinToString(",")
         val digest = MessageDigest.getInstance("SHA-256").digest(parts.joinToString("|").toByteArray(Charsets.UTF_8))
         return digest.take(8).joinToString("") { "%02x".format(it) }
     }

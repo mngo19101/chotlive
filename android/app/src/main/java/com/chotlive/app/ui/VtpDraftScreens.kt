@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
@@ -38,6 +39,7 @@ import com.chotlive.app.net.VtpDraftHub
 import com.chotlive.app.net.VtpDraftKho
 import com.chotlive.app.net.VtpMask
 import com.chotlive.app.net.vtpConnected
+import com.chotlive.app.net.vtpRunning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -126,8 +128,13 @@ fun VtpDraftSection() {
     }
     LaunchedEffect(active.kho) { matchKhoToSender() }
 
+    // Phần 2 cần phần 1 "Đang chạy" trước (đã lưu token và đã nhận trạng thái đơn qua webhook): chỉ phần 1 mới nhận
+    // trạng thái đơn Viettel Post trả về. Máy đã đăng nhập từ trước thì vẫn hiện thẻ tài khoản để còn đăng xuất được.
+    val locked = !app.client.vtpRunning
+
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.GAP.dp)) {
-        if (hub.clients.size > 1) {
+        if (locked) LockedDraftCard(app.client.vtpConnected, active.loggedIn)
+        if (!locked && hub.clients.size > 1) {
             DraftCard(4f) {
                 Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     T("Tài khoản đẩy nháp", 15f, BV.BOLD, modifier = Modifier.weight(1f))
@@ -145,7 +152,9 @@ fun VtpDraftSection() {
         }
 
         val step = active.otpStep
-        if (step != null) {
+        if (locked) {
+            // Phần 1 chưa "Đang chạy": chưa cho đăng nhập hay xác minh ở đây (thẻ khoá phía trên).
+        } else if (step != null) {
             // OTP
             val hasPhone = step.phone.count { it.isDigit() } >= 9
             val hasEmail = step.email.isNotEmpty()
@@ -279,7 +288,7 @@ fun VtpDraftSection() {
                     }
                 }
             }
-            partnerMismatch(app, active, prefix = true)?.let { warn ->
+            partnerMismatch(app, active, prefix = true)?.takeIf { !locked }?.let { warn ->
                 Column(Modifier.fillMaxWidth().clip(rounded(20f)).background(C.gomTag.copy(alpha = 0.6f)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,13 +301,56 @@ fun VtpDraftSection() {
                     }
                 }
             }
-            if (hub.clients.size == 1) {
+            if (!locked && hub.clients.size == 1) {
                 Row(Modifier.fillMaxWidth().height(46.dp).cardStyle(16f).plainTap { hub.addAccount() }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(IconName.PLUS, 14f, 2.4f, C.accent)
                     T("Thêm tài khoản Viettel Post khác", 13.5f, BV.BOLD, C.accent)
                 }
             }
+        }
+    }
+}
+
+/**
+ * Phần 1 chưa "Đang chạy": ô đăng nhập mờ và không bấm được, kèm lời nhắc cần làm gì ở phần 1.
+ * Chưa lưu token: kết nối phần 1. Đã lưu token mà Viettel Post chưa báo trạng thái về: cài webhook rồi tạo một vận đơn.
+ */
+@Composable
+private fun LockedDraftCard(connected: Boolean, loggedIn: Boolean) {
+    val note = if (connected) "Phần 1 chưa “Đang chạy”. Dán địa chỉ webhook ở thẻ “Tự cập nhật trạng thái” phía trên vào partner2.viettelpost.vn, rồi tạo vận đơn một đơn. Khi Viettel Post báo trạng thái về, phần 2 tự mở."
+        else "Kết nối phần 1 trước để app nhận trạng thái đơn Viettel Post trả về."
+    DraftCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            T(if (loggedIn) "Đẩy nháp đang khoá" else "Đăng nhập trên máy này", 15f, BV.BOLD, modifier = Modifier.weight(1f), maxLines = 1)
+            Row(Modifier.height(21.dp).capsule(C.peachSoft).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(IconName.LOCK, 11f, 2.6f, C.accent)
+                T(if (connected) "Chờ phần 1 chạy" else "Cần phần 1 trước", 11f, BV.SEMIBOLD, C.accent, maxLines = 1)
+            }
+        }
+        Row(Modifier.fillMaxWidth().cardStyle(14f, C.peachSoft, C.peachLine).padding(horizontal = 13.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(IconName.LOCK, 15f, 2.4f, C.accent, Modifier.padding(top = 1.dp))
+            T(note, 12.5f, BV.SEMIBOLD, C.accent, Modifier.weight(1f), lineHeight = 17f)
+        }
+        if (!loggedIn) {
+            Column(Modifier.alpha(0.5f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LockedField("Số điện thoại / tên đăng nhập", "0987…")
+                LockedField("Mật khẩu Viettel Post", "••••••••")
+            }
+            PrimaryButton("Đăng nhập", fontSize = 15f, enabled = false) {}
+        }
+    }
+}
+
+/** Ô nhập giả (không gõ được) trong thẻ phần 2 đang khoá. */
+@Composable
+private fun LockedField(label: String, placeholder: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        T(label, 12f, BV.MEDIUM, C.muted)
+        Box(Modifier.fillMaxWidth().height(44.dp).cardStyle(14f, C.field).padding(horizontal = 15.dp), contentAlignment = Alignment.CenterStart) {
+            T(placeholder, 15f, BV.MEDIUM, C.placeholder, maxLines = 1)
         }
     }
 }

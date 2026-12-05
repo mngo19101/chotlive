@@ -37,8 +37,28 @@ object Vtp {
     /** Đơn thu hộ dưới mức này mà shop trả cước thì cộng phí ship vào tiền thu hộ. */
     const val SMALL_ORDER_LIMIT = 17_000
     const val SMALL_ORDER_SHIP_FEE = 17_000
-    /** Tên hàng hoá trên vận đơn: shop bán quần áo, không lấy tên/mã từ bình luận. */
-    const val GOODS_NAME = "Quần áo"
+    /** Tên hàng hoá mặc định trên vận đơn (không lấy tên/mã từ bình luận). Shop đổi ở cài đặt Máy in. */
+    const val DEFAULT_GOODS_NAME = "Quần áo"
+    const val GOODS_NAME_KEY = "vtpGoodsName"
+    const val GOODS_NAME_MISSING = "Chưa nhập tên hàng"
+    /** Đầu `batchId` của đơn duyệt xong chuyển thẳng Đang giao khi chưa kết nối Viettel Post (shop tự gửi). */
+    const val SELF_SHIP_BATCH_PREFIX = "self_"
+
+    /** Đơn đã chuyển Đang giao theo kiểu shop tự gửi (không xuất file, không có vận đơn). */
+    fun isSelfShipped(o: Order): Boolean = (o.ship?.batchId ?: "").startsWith(SELF_SHIP_BATCH_PREFIX)
+
+    /**
+     * Tên hàng trong cài đặt Máy in (Settings giữ cho khớp); chuỗi rỗng là shop chọn nhập tên hàng ở mỗi lần duyệt đơn.
+     * Để ở đây (không đọc SharedPreferences) cho phần tính tiền chạy được trong test.
+     */
+    @Volatile
+    var goodsSetting: String = DEFAULT_GOODS_NAME
+        set(value) { field = cleanGoods(value) }
+
+    /** Gộp khoảng trắng (kể cả khoảng trắng Unicode), bỏ ở hai đầu, giống bản iPhone. */
+    fun cleanGoods(s: String): String = s.split(unicodeSpaces).filter { it.isNotEmpty() }.joinToString(" ")
+
+    private val unicodeSpaces = Regex("(?U)\\s+")
 
     /** Gói dịch vụ; mặc định Flashsale thỏa thuận (VSL9), giống web. */
     val services = listOf("VSL9" to "Flashsale thỏa thuận", "STK" to "Chuyển phát tiêu chuẩn", "SCN" to "Chuyển phát nhanh")
@@ -97,6 +117,10 @@ object Vtp {
         val phone: String = "",
         val address: VtpAddress.Resolved = VtpAddress.Resolved(),
         val note: String = "",
+        /** Tên hàng hoá trên vận đơn; rỗng khi cài đặt để trống mà đơn chưa nhập tên hàng. */
+        val goodsName: String = DEFAULT_GOODS_NAME,
+        /** Mã dịch vụ cộng thêm đã chọn ("GBH", "GDK"…), theo thứ tự danh sách VtpExtras. */
+        val extras: List<String> = emptyList(),
         val problems: List<String> = emptyList(),
     )
 
@@ -112,7 +136,13 @@ object Vtp {
      * `realFee`: cước thật Viettel Post vừa báo cho nháp này. Có thì đơn thu hộ thấp hơn cước đó chuyển
      * người gửi trả cước và cộng đúng cước đó vào thu hộ; chưa có thì tạm tính theo 17.000đ.
      */
-    fun summarize(lines: List<Line>, address: DeliveryAddress?, nickname: String, realFee: Int? = null): Summary {
+    fun summarize(
+        lines: List<Line>, address: DeliveryAddress?, nickname: String, realFee: Int? = null,
+        goodsSetting: String = Vtp.goodsSetting,
+    ): Summary {
+        // Cài đặt có tên hàng thì mọi vận đơn dùng tên đó; để trống thì lấy tên nhập lúc duyệt (đơn mới nhất thắng).
+        val setting = cleanGoods(goodsSetting)
+        val goodsName = setting.ifEmpty { last(lines) { it.goodsName?.let { n -> cleanGoods(n) }?.takeIf { n -> n.isNotEmpty() } } ?: "" }
         // "shipOnly": dữ liệu cũ của web, coi như đã bank.
         val goodsPaid = { l: Line -> l.ship?.pay == "paid" || l.ship?.pay == "shipOnly" }
         val allPaid = lines.isNotEmpty() && lines.all(goodsPaid)
@@ -156,12 +186,16 @@ object Vtp {
         if (!phonePattern.matches(phone)) problems += "Thiếu số điện thoại"
         if (!resolved.ok) problems += resolved.reason
         if (weightG >= SIZE_REQUIRED_G && size == null) problems += "Từ 10kg phải nhập kích thước"
+        if (goodsName.isEmpty()) problems += GOODS_NAME_MISSING
         return Summary(
             allPaid = allPaid, senderPays = senderPays, forcedSender = payer == "receiver" && senderPays,
             shipFee = shipFee, feeIsReal = feeIsReal, deposit = deposit, autoCod = autoCod, codOverridden = override != null,
             goods = goods, cod = cod, weightG = weightG, size = size, qty = lines.sumOf { it.qty },
             receiver = cleanName(address?.receiver?.takeIf { it.isNotEmpty() } ?: nickname),
-            phone = phone, address = resolved, note = address?.note ?: "", problems = problems,
+            phone = phone, address = resolved,
+            // Ghi chú chọn ở bảng Duyệt đơn (đơn mới nhất thắng); chưa chọn thì vẫn là ghi chú giao hàng của khách.
+            note = last(lines) { it.orderNote?.takeIf { n -> n.isNotEmpty() } } ?: address?.note ?: "",
+            goodsName = goodsName, extras = VtpExtras.clean(last(lines) { it.extras }), problems = problems,
         )
     }
 
@@ -228,13 +262,14 @@ object Vtp {
         )
         groups.forEachIndexed { i, g ->
             val s = g.summary
-            val codes = g.orders.mapNotNull { it.code }.filter { it.isNotEmpty() }.joinToString("+").take(50)
             val note = s.note.take(150)
-            val row = mutableListOf<Cell?>(n(i + 1), if (codes.isEmpty()) null else t(codes))
-            row += listOf(t(s.receiver), t(s.phone), t(s.address.line), t(GOODS_NAME))
+            // Mã đơn hàng: để trống, Viettel Post tự cấp mã vận đơn.
+            val row = mutableListOf<Cell?>(n(i + 1), null)
+            row += listOf(t(s.receiver), t(s.phone), t(s.address.line), t(s.goodsName.take(150)))
             row += listOf(n(maxOf(s.qty, 1)), n(s.weightG), n(s.goods), n(s.cod))
             row += listOf(t("Bưu kiện"), null, t(service.ifEmpty { DEFAULT_SERVICE }))
-            row += listOf(null, null) // Dịch vụ cộng thêm: để trống, không SMS; Thu tiền xem hàng
+            // Dịch vụ cộng thêm: mã đã chọn ở bảng Duyệt đơn, cách nhau dấu phẩy; Thu tiền xem hàng để trống.
+            row += listOf(if (s.extras.isEmpty()) null else t(s.extras.joinToString(",")), null)
             row += s.size?.let { listOf(n(it.first), n(it.second), n(it.third)) } ?: listOf(null, null, null)
             row += t(if (s.senderPays) "Người gửi trả" else "Người nhận trả")
             row += if (note.isEmpty()) null else t(note)
@@ -393,7 +428,8 @@ data class VtpQuote(
         fun signature(g: Vtp.Group, service: String): String {
             val s = g.baseSummary ?: g.summary
             val size = s.size?.let { "${it.first}x${it.second}x${it.third}" } ?: ""
-            return listOf(g.id, s.address.line, "${s.cod}", "${s.goods}", "${s.weightG}", size, service).joinToString("|")
+            return listOf(g.id, s.address.line, "${s.cod}", "${s.goods}", "${s.weightG}", size, service,
+                s.extras.joinToString(",")).joinToString("|")
         }
     }
 }
@@ -482,14 +518,9 @@ object VtpTrack {
     /** Dữ liệu một khách gửi lên máy chủ, cùng cách tính với file Excel và với web (vtpPayload). */
     fun payload(g: Vtp.Group, now: Long = Clock.now): JsonObject {
         val s = g.summary
-        val codes = g.orders.mapNotNull { it.code }.filter { it.isNotEmpty() }.joinToString("+")
-        val base = codes.ifEmpty { g.customer.id }
-        // Vận đơn cũ đã huỷ thì Viettel Post không nhận lại đúng mã đơn đó: thêm hậu tố.
-        val retry = if (g.orders.any { !it.ship?.vtpOldCode.isNullOrEmpty() }) "-" + now.toString(36).takeLast(4) else ""
         return buildJsonObject {
             put("key", g.id)
             putJsonArray("itemIds") { g.orders.forEach { o -> o.items.forEach { add(kotlinx.serialization.json.JsonPrimitive(it.id)) } } }
-            put("ref", base.take(50 - retry.length) + retry)
             put("receiver", s.receiver)
             put("phone", s.phone)
             put("address", s.address.line)
@@ -498,13 +529,15 @@ object VtpTrack {
                 put("province", s.address.newProvince.ifEmpty { s.address.province })
                 put("ward", s.address.newWard.ifEmpty { s.address.ward })
             }
-            put("goodsName", Vtp.GOODS_NAME)
+            put("goodsName", s.goodsName)
             put("qty", maxOf(s.qty, 1))
             put("weightG", s.weightG)
             put("goods", s.goods)
             put("cod", s.cod)
             put("senderPays", s.senderPays)
             put("note", s.note.take(150))
+            // Dịch vụ cộng thêm chọn ở bảng Duyệt đơn; máy chủ lọc lại theo danh sách được phép.
+            put("extras", s.extras.joinToString(","))
             s.size?.let { z ->
                 put("size", buildJsonArray {
                     add(kotlinx.serialization.json.JsonPrimitive(z.first))

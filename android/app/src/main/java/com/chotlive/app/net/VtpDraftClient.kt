@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.chotlive.app.data.AppJson
+import com.chotlive.app.model.VtpExtras
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -448,6 +449,18 @@ class VtpDraftClient(
         return code
     }
 
+    /**
+     * Ghi chú mẫu của tài khoản (tối đa 10, quản lý ở Cài đặt tài khoản → Quản lý ghi chú trên viettelpost.vn),
+     * như nút "Ghi chú mẫu" của trang tạo đơn. Trả (mẫu, mẫu bật "Mặc định chọn").
+     */
+    suspend fun noteTemplates(): Pair<List<String>, List<String>> {
+        val r = authed("/api/user-notes/v1", "GET") { JsonObject(emptyMap()) }
+        val parsed = VtpExtras.parseTemplates(r.json)
+            ?: throw VtpDraftError.Server(VtpJ.str(VtpJ.obj(r.json)?.get("message")) ?: "Không đọc được ghi chú mẫu (HTTP ${r.status})")
+        note("Ghi chú mẫu: ${parsed.first.size}", parsed.first.joinToString(" | "), true)
+        return parsed
+    }
+
     /** Xoá nháp: trang web gọi UpdateOrder với TYPE 11 (DELETE_ORDER). Lỗi nào cũng trả nguyên lời Viettel Post. */
     suspend fun deleteDraft(code: String) {
         updateOrder(code, 11, "Xoá nháp")
@@ -482,35 +495,38 @@ class VtpDraftClient(
         VtpDraftHttp.send(transport, url, body, headers + ("Content-Type" to "application/json"))
 
     /** POST tới api.viettelpost.vn kèm token + deviceId + DPoP. Viettel Post đòi nonce thì gửi lại một lần. */
-    private suspend fun api(path: String, body: JsonElement, tk: String?, extra: Map<String, String> = emptyMap(),
-                            retried: Boolean = false): VtpDraftReply {
+    private suspend fun api(path: String, body: JsonElement?, tk: String?, extra: Map<String, String> = emptyMap(),
+                            method: String = "POST", retried: Boolean = false): VtpDraftReply {
         val url = Endpoint.API + path
         val h = HashMap<String, String>()
         h["Content-Type"] = "application/json"
         h["deviceId"] = deviceId
-        h["X-Token"] = VtpDpop.proof(key, "POST", url, tk, nonce)
+        h["X-Token"] = VtpDpop.proof(key, method, url, tk, nonce)
         if (!tk.isNullOrEmpty()) h["token"] = tk
         h.putAll(extra)
-        val r = VtpDraftHttp.send(transport, url, body, h)
+        val r = VtpDraftHttp.send(transport, url, body, h, method)
         if (!r.nonce.isNullOrEmpty()) nonce = r.nonce
         val mk = VtpJ.str(VtpJ.obj(r.json)?.get("messageKey")) ?: ""
         if (!retried && r.nonce != null && (mk == "USE_DPOP_NONCE" || r.status == 401)) {
-            return api(path, body, tk, extra, true)
+            return api(path, body, tk, extra, method, true)
         }
         return r
     }
 
     private fun expired(r: VtpDraftReply) = VtpJ.str(VtpJ.obj(r.json)?.get("messageKey")) == "EXPIRED_TOKEN" || r.status == 401
 
-    /** Lệnh cần đăng nhập: làm mới trước nếu sắp hết hạn; Viettel Post báo hết hạn thì làm mới rồi gửi lại một lần. */
-    private suspend fun authed(path: String, body: () -> JsonElement): VtpDraftReply {
+    /**
+     * Lệnh cần đăng nhập: làm mới trước nếu sắp hết hạn; Viettel Post báo hết hạn thì làm mới rồi gửi lại một lần.
+     * `method` "GET" thì không gửi thân (body bỏ qua).
+     */
+    private suspend fun authed(path: String, method: String = "POST", body: () -> JsonElement): VtpDraftReply {
         ensureFresh()
         val tk = token ?: throw VtpDraftError.NotLoggedIn
-        var r = api(path, body(), tk)
+        var r = api(path, if (method == "GET") null else body(), tk, method = method)
         if (expired(r)) {
             note("Phiên hết hạn, làm mới rồi gửi lại", "", false)
             refresh()
-            r = api(path, body(), token)
+            r = api(path, if (method == "GET") null else body(), token, method = method)
             if (expired(r)) {
                 sessionExpired = true
                 throw VtpDraftError.SessionExpired

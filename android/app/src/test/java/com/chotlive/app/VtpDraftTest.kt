@@ -48,7 +48,7 @@ import java.security.Signature
 
 /** Phần đẩy nháp Viettel Post chạy trên máy, giống VtpDraftTests bên iPhone. Không gọi Viettel Post thật. */
 class VtpDraftTest {
-    class Req(val url: String, val body: String, val headers: Map<String, String>) {
+    class Req(val url: String, val body: String, val headers: Map<String, String>, val method: String = "POST") {
         val path: String get() = java.net.URI(url).path
         val json: JsonObject get() = VtpJ.obj(VtpJ.parse(body)) ?: JsonObject(emptyMap())
     }
@@ -57,8 +57,8 @@ class VtpDraftTest {
         val requests = mutableListOf<Req>()
         /** Trả (mã HTTP, nội dung). Ném IOException để giả mất mạng. */
         var handler: (Req) -> Pair<Int, String> = { 200 to "{}" }
-        val transport: VtpDraftTransport = { url, body, headers ->
-            val r = Req(url, body, headers)
+        val transport: VtpDraftTransport = { url, body, headers, method ->
+            val r = Req(url, body, headers, method)
             requests += r
             yield()
             val (status, text) = handler(r)
@@ -373,9 +373,10 @@ class VtpDraftTest {
         store.set("${d}userName", phone)
     }
 
-    private fun group(ship: ShipInfo?): Vtp.Group {
+    private fun group(ship: ShipInfo?, note: String = ""): Vtp.Group {
         val c = Customer(id = "lan", uniqueId = "lan", userId = "", nickname = "Lan",
-            address = DeliveryAddress(receiver = "Lan", phone = "0912345678", street = "12 Trần Thái Tông", region = "Phường Cầu Giấy, TP.Hà Nội"))
+            address = DeliveryAddress(receiver = "Lan", phone = "0912345678", street = "12 Trần Thái Tông", region = "Phường Cầu Giấy, TP.Hà Nội",
+                note = note))
         val o = Order("s1", c, listOf(OrderItem(id = "i1", comment = "chốt", price = 150_000, ts = 1_000, groupId = "s1",
             ship = ship ?: ShipInfo(state = "ready", pay = "cod"), orderCode = "HD1")))
         return Vtp.readyGroups(listOf(o)).first()
@@ -455,8 +456,65 @@ class VtpDraftTest {
         assertEquals(g.summary.goods, VtpJ.int(b["PRODUCT_PRICE"]))
         assertEquals(10, VtpJ.int(b["RECEIVER_PROVINCE"]))
         assertEquals("1", VtpJ.str(b["SENDER_PROVINCE"]))
-        assertEquals("HD1", VtpJ.str(b["ORDER_REFERENCE"]))
+        assertEquals("không gửi mã đơn HD lên Viettel Post", "", VtpJ.str(b["ORDER_REFERENCE"]))
+        assertEquals("Quần áo", VtpJ.str(b["PRODUCT_NAME"]))
         assertEquals(12, VtpJ.int(b["TYPE"]))
+    }
+
+    @Test
+    fun bodySendsExtrasAndChosenNote() {
+        val kho = VtpDraftKho("9", 45, "Shop Thu", "0900000000", "1 Lê Lợi", 1, 2, 3)
+        val place = VtpDraftPlace(10, 20, 30, "", 1.0)
+        val plain = group(null, note = "Gọi trước khi giao")
+        val b0 = VtpDraftBody.make(plain, kho, place, "VSL9")
+        assertEquals("không chọn dịch vụ thì để trống như cũ", "", VtpJ.str(b0["ORDER_SERVICE_ADD"]))
+        assertEquals("chưa chọn ghi chú: dùng ghi chú giao hàng của khách", "Gọi trước khi giao", VtpJ.str(b0["ORDER_NOTE"]))
+
+        val picked = group(ShipInfo(state = "ready", pay = "cod", extras = "SMS,gbh,XYZ", orderNote = "Cho khách xem hàng; Giao sau 17h"),
+            note = "Gọi trước khi giao")
+        val b = VtpDraftBody.make(picked, kho, place, "VSL9")
+        assertEquals("chỉ mã hợp lệ, theo thứ tự danh sách", "GBH,SMS", VtpJ.str(b["ORDER_SERVICE_ADD"]))
+        assertEquals("Cho khách xem hàng; Giao sau 17h", VtpJ.str(b["ORDER_NOTE"]))
+    }
+
+    @Test
+    fun hashFollowsGoodsNameExtrasAndNote() {
+        val base = group(null)
+        val h = VtpDraftBody.hash(base, "VSL9")
+        val renamed = base.copy(summary = base.summary.copy(goodsName = "Giày dép"))
+        assertTrue("đổi tên hàng", h != VtpDraftBody.hash(renamed, "VSL9"))
+        val same = base.copy(summary = base.summary.copy(goodsName = Vtp.DEFAULT_GOODS_NAME))
+        assertEquals("tên hàng mặc định: nháp cũ vẫn khớp", h, VtpDraftBody.hash(same, "VSL9"))
+        val extra = group(ShipInfo(state = "ready", pay = "cod", extras = "GBH,GDK"))
+        assertTrue("chọn dịch vụ cộng thêm", h != VtpDraftBody.hash(extra, "VSL9"))
+        val noted = group(ShipInfo(state = "ready", pay = "cod", orderNote = "Cho khách xem hàng"))
+        assertTrue("sửa ghi chú", h != VtpDraftBody.hash(noted, "VSL9"))
+    }
+
+    @Test
+    fun noteTemplatesAreReadWithGet() = runBlocking {
+        val mock = MockVtp()
+        mock.handler = {
+            200 to """{"status":200,"error":false,"data":[
+                {"id":"1","note":"Hàng dễ vỡ, vui lòng nhẹ tay","selected":false,"deleted":false},
+                {"id":"2","note":"Gọi điện cho khách trước khi giao","selected":true,"deleted":false}]}"""
+        }
+        val c = client(jwt(3600), mock)
+        val (list, selected) = c.noteTemplates()
+        assertEquals(listOf("Hàng dễ vỡ, vui lòng nhẹ tay", "Gọi điện cho khách trước khi giao"), list)
+        assertEquals(listOf("Gọi điện cho khách trước khi giao"), selected)
+        val r = mock.requests.single()
+        assertEquals("/api/user-notes/v1", r.path)
+        assertEquals("GET", r.method)
+        assertEquals("GET không gửi thân", "", r.body)
+
+        mock.handler = { 200 to """{"error":true,"message":"Hết phiên"}""" }
+        try {
+            c.noteTemplates()
+            fail("Viettel Post báo lỗi thì không coi là đọc được mẫu")
+        } catch (e: VtpDraftError) {
+            assertEquals("Hết phiên", e.message)
+        }
     }
 
     @Test

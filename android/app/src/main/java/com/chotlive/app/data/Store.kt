@@ -520,9 +520,21 @@ class Store(private val directory: File, account: String?) {
         setShip(changes)
     }
 
+    /**
+     * Chưa kết nối Viettel Post: duyệt xong chuyển thẳng Đang giao (shop tự gửi), không qua Chờ gửi.
+     * Ghi như đã xuất (`exported`) nên bảng Duyệt đơn vẫn có "Hoàn tác xuất" để đưa về Chờ gửi khi lỡ tay.
+     */
+    fun approveAndShip(orderIds: List<String>, base: ShipInfo, dropped: List<String> = emptyList(), now: Long = Clock.now) {
+        approve(orderIds, ShipState.READY, base, dropped)
+        // Đọc lại đơn sau khi duyệt để giữ ship vừa ghi (cọc, COD, tên hàng…).
+        val fresh = orderIds.mapNotNull { order(it) }
+        if (fresh.isEmpty()) return
+        markExported(fresh, now, Vtp.SELF_SHIP_BATCH_PREFIX)
+    }
+
     /** Đã xuất file Viettel Post: các đơn chuyển Đang giao và rời khỏi thanh Sẵn sàng xuất. */
-    fun markExported(orders: List<Order>, now: Long = Clock.now) {
-        val batch = "vtp_" + now.toString(36)
+    fun markExported(orders: List<Order>, now: Long = Clock.now, batchPrefix: String = "vtp_") {
+        val batch = batchPrefix + now.toString(36)
         setShip(orders.associate { o ->
             o.id to (o.ship ?: ShipInfo()).copy(state = ShipState.EXPORTED.raw, exportedAt = now, batchId = batch)
         }, shipping = true)

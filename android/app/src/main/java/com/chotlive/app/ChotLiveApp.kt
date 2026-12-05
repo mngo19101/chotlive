@@ -24,6 +24,7 @@ import com.chotlive.app.net.VtpDraftSharedPrefs
 import com.chotlive.app.net.VtpDraftVault
 import com.chotlive.app.print.PrinterManager
 import com.chotlive.app.print.TicketRenderer
+import com.chotlive.app.print.VtpLabelPrinter
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
@@ -35,6 +36,8 @@ class ChotLiveApp : Application() {
     lateinit var client: LiveClient; private set
     lateinit var printer: PrinterManager; private set
     lateinit var tickets: TicketRenderer; private set
+    /** In tem Viettel Post thẳng ra máy in và nhớ vận đơn đã in tem (nút "In tem" đổi màu). */
+    lateinit var labels: VtpLabelPrinter; private set
     lateinit var notifier: SupportNotifier; private set
     /** Các tài khoản Viettel Post đăng nhập trên máy để đẩy nháp (phần 2 ở Tôi › ViettelPost). */
     lateinit var vtpDrafts: VtpDraftHub; private set
@@ -59,6 +62,7 @@ class ChotLiveApp : Application() {
         vtpDrafts = VtpDraftHub(auth.currentAccountKey(), VtpDraftVault(this), VtpDraftSharedPrefs(this, "vtp_draft"), VtpDraftKeystore)
         printer = PrinterManager(this)
         tickets = TicketRenderer(this, { settings.paperWidth }, { settings.shopName })
+        labels = VtpLabelPrinter(this)
 
         client.onChat = { c ->
             store.addComment(c, client.liveUsername)

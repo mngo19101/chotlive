@@ -91,7 +91,7 @@ fun OrdersScreen() {
 
     val every = remember(store.customers) { store.allOrders() }
     val scoped = remember(every, dateFilter) { every.filter { dateFilter.contains(it.lastTs) } }
-    val groups = remember(every) { Vtp.readyGroups(every) }
+    val groups = remember(every, app.settings.goodsName) { Vtp.readyGroups(every) }
     val counts = remember(scoped) { (1..4).map { tab -> VtpTrack.oneCardPerWaybill(scoped.filter { matchesTab(it, tab) }).size } }
     // Tab Tất cả: đơn mọi ngày, tìm cả đơn ngày cũ. Các tab khác: theo ngày đang chọn.
     val shown = remember(every, scoped, filter, search) {
@@ -100,7 +100,7 @@ fun OrdersScreen() {
         if (q.isNotEmpty()) {
             val compact = q.replace(" ", "")
             l = l.filter {
-                it.customer.matchesName(q) || (it.code ?: "").lowercase().contains(q) ||
+                it.customer.matchesName(q) ||
                     (it.customer.address?.phone ?: "").contains(q) || (it.ship?.vtpCode ?: "").lowercase().contains(compact)
             }
         }
@@ -242,7 +242,7 @@ private fun OrderCard(o: Order, every: List<Order>, onPrint: () -> Unit) {
 
         Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (code != null) {
-                OutlineButton("In tem", Modifier.weight(1f), IconName.PRINTER, filled = true) { VtpActions.printLabels(listOf(code), app, ui) }
+                VtpLabelButton(code, Modifier.weight(1f))
                 OutlineButton("Theo dõi", Modifier.weight(1f), IconName.TRUCK) { ui.push(Route.Order(o.id)) }
             } else {
                 OutlineButton(if (o.isPrinted) "In lại" else "In đơn", Modifier.weight(1f), IconName.PRINTER, filled = !o.isPrinted, onClick = onPrint)

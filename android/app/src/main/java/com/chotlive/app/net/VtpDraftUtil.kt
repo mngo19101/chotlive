@@ -121,8 +121,8 @@ class VtpDraftReply(val status: Int, val json: JsonElement?, val text: String, v
 /** Trả lời thô của một lần gửi (để test thay bằng hàm giả). */
 class VtpDraftRaw(val status: Int, val text: String, val nonce: String?)
 
-/** Gửi POST JSON; ném IOException khi mất mạng. */
-typealias VtpDraftTransport = suspend (url: String, body: String, headers: Map<String, String>) -> VtpDraftRaw
+/** Gửi JSON (`method` POST, hoặc GET không có thân); ném IOException khi mất mạng. */
+typealias VtpDraftTransport = suspend (url: String, body: String, headers: Map<String, String>, method: String) -> VtpDraftRaw
 
 object VtpDraftHttp {
     private val client = OkHttpClient.Builder()
@@ -131,9 +131,10 @@ object VtpDraftHttp {
         .build()
     private val jsonType = "application/json".toMediaType()
 
-    val live: VtpDraftTransport = { url, body, headers ->
+    val live: VtpDraftTransport = { url, body, headers, method ->
         withContext(Dispatchers.IO) {
-            val b = Request.Builder().url(url).post(body.toRequestBody(jsonType))
+            val b = Request.Builder().url(url)
+                .apply { if (method == "GET") get() else post(body.toRequestBody(jsonType)) }
                 .header("Accept", "application/json, text/plain, */*")
             for ((k, v) in headers) b.header(k, v)
             client.newCall(b.build()).execute().use { r ->
@@ -142,9 +143,10 @@ object VtpDraftHttp {
         }
     }
 
-    suspend fun send(transport: VtpDraftTransport, url: String, body: JsonElement?, headers: Map<String, String>): VtpDraftReply {
+    suspend fun send(transport: VtpDraftTransport, url: String, body: JsonElement?, headers: Map<String, String>,
+                     method: String = "POST"): VtpDraftReply {
         val raw = try {
-            transport(url, body?.toString() ?: "", headers)
+            transport(url, body?.toString() ?: "", headers, method)
         } catch (e: IOException) {
             val offline = e is UnknownHostException || e is ConnectException
             throw VtpDraftError.Network(if (offline) "Mất mạng, thử lại khi có mạng" else "Viettel Post không trả lời, thử lại sau")
