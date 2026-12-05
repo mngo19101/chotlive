@@ -511,6 +511,75 @@ test('người lạ không gửi được gói lớn vào API đăng nhập hay 
   assert.ok((await fetch(`${BASE}/healthz`)).ok);
 });
 
+/** Kết nối chưa đăng nhập (như trang đăng nhập web), giả là từ IP `ip` qua Caddy. Trả mã HTTP khi bị từ chối. */
+function openGuest(ip, port = PORT) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { 'X-Forwarded-For': ip } });
+  ws.on('error', () => {});
+  const messages = [];
+  ws.on('message', (raw) => messages.push(JSON.parse(raw.toString())));
+  const closed = new Promise((r) => ws.once('close', (code) => r(code)));
+  const result = new Promise((r) => {
+    ws.once('open', () => r('open'));
+    ws.once('unexpected-response', (_req, res) => r(res.statusCode));
+  });
+  return { ws, messages, closed, result };
+}
+
+test('mỗi IP chỉ giữ được 20 kết nối WebSocket chưa đăng nhập; đăng nhập hoặc đóng thì trả chỗ', async () => {
+  const ip = newIp();
+  const socks = [];
+  for (let i = 0; i < 20; i++) socks.push(openGuest(ip));
+  assert.deepEqual(new Set(await Promise.all(socks.map((s) => s.result))), new Set(['open']));
+  const extra = openGuest(ip);
+  assert.equal(await extra.result, 429, 'kết nối thứ 21 cùng IP bị từ chối');
+  // IP khác không bị ảnh hưởng; app nối kèm token cũng không bị tính.
+  const other = openGuest(newIp());
+  assert.equal(await other.result, 'open');
+  other.ws.close();
+  const { body } = await register('khach.nhieu.ket.noi', 'mat-khau-tot', newIp());
+  const app = openSocket(body.token);
+  await app.opened;
+  app.ws.close();
+
+  // Đóng một kết nối: có chỗ lại.
+  socks.pop().ws.close();
+  await sleep(100);
+  const again = openGuest(ip);
+  assert.equal(await again.result, 'open');
+  assert.equal(await openGuest(ip).result, 429);
+
+  // Đăng nhập trên kết nối đang mở (tin `auth`): không còn tính là chưa đăng nhập.
+  again.ws.send(JSON.stringify({ type: 'auth', token: body.token }));
+  await until(() => again.messages.some((m) => m.type === 'hello' && m.user), 'đăng nhập qua tin auth');
+  const afterAuth = openGuest(ip);
+  assert.equal(await afterAuth.result, 'open');
+  for (const s of [...socks, again, afterAuth]) s.ws.close();
+  assert.ok((await fetch(`${BASE}/healthz`)).ok);
+});
+
+test('kết nối WebSocket chưa đăng nhập bị đóng sau thời gian chờ, kết nối đã đăng nhập thì không', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chotlive-guest-'));
+  const port = PORT + 102;
+  const base = `http://127.0.0.1:${port}`;
+  const child = startServer({ WS_LOGIN_TIMEOUT_MS: '400' }, port, dir);
+  try {
+    await waitUp(base);
+    const reg = await post('/api/auth/register', { username: 'shop.cho.lau', password: 'mat-khau-tot', confirmPassword: 'mat-khau-tot' }, { base });
+    const idle = openGuest(newIp(), port);
+    const authed = openGuest(newIp(), port);
+    assert.equal(await idle.result, 'open');
+    assert.equal(await authed.result, 'open');
+    authed.ws.send(JSON.stringify({ type: 'auth', token: reg.body.token }));
+    assert.equal(await idle.closed, 4008);
+    await sleep(300);
+    assert.equal(authed.ws.readyState, WebSocket.OPEN, 'đã đăng nhập thì không bị đóng');
+    authed.ws.close();
+  } finally {
+    await stop(child);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('API đồng bộ vẫn nhận gói vài MB của tài khoản đã đăng nhập', async () => {
   const { body } = await register('khach.goi.vua', 'mat-khau-tot', newIp());
   const orders = Array.from({ length: 2000 }, (_, i) => ({ id: `o${i}`, code: `D${i}`, note: 'x'.repeat(1000), items: [] }));

@@ -2,13 +2,15 @@
  * Trung tâm WebSocket: gửi tin tới các thiết bị đang nối và thay đổi dữ liệu của tài khoản
  * (mutateState) rồi báo cho mọi thiết bị của tài khoản đó.
  */
+import proxyaddr from 'proxy-addr';
 import { WebSocketServer } from 'ws';
 import { snapCollections, diffCollections, snapScalars, diffScalars } from '../delta.js';
-import { MAX_UNAUTHENTICATED_WS_BYTES } from '../limits.js';
-import { accessOf } from '../access.js';
+import { MAX_GUEST_WS_PER_IP, MAX_GUEST_WS_TOTAL, MAX_UNAUTHENTICATED_WS_BYTES } from '../limits.js';
+import { accessOf, ipKey } from '../access.js';
 import { toNativeSnapshot } from '../native-sync.js';
-import { MAX_WS_MESSAGE_BYTES } from './config.js';
-import { server } from './app.js';
+import { MAX_WS_MESSAGE_BYTES, WS_LOGIN_TIMEOUT_MS } from './config.js';
+import { app, server } from './app.js';
+import { createGuestSlots } from './guest-slots.js';
 import { getUserByToken, usersDb } from './accounts.js';
 import { getStateForUser, persistAllStates } from './states.js';
 import { safely } from './util.js';
@@ -32,17 +34,50 @@ function wsUrlHasValidToken(req) {
   }
 }
 
+const guestSlots = createGuestSlots({ perIp: MAX_GUEST_WS_PER_IP, total: MAX_GUEST_WS_TOTAL });
+
+/** IP thật của người nối, theo cùng cài đặt TRUST_PROXY với các API (req.ip của Express). */
+function upgradeIp(req) {
+  try {
+    return ipKey(proxyaddr(req, app.get('trust proxy fn')));
+  } catch {
+    return ipKey(req.socket?.remoteAddress);
+  }
+}
+
+function refuseUpgrade(socket, status, text) {
+  if (socket.writable) socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  socket.destroy();
+}
+
 server.on('upgrade', (req, socket, head) => {
   if (wss.shouldHandle(req) && wsUrlHasValidToken(req)) {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     return;
   }
+  if (!guestWss.shouldHandle(req)) return refuseUpgrade(socket, 400, 'Bad Request');
+  const release = guestSlots.hold(upgradeIp(req));
+  if (!release) return refuseUpgrade(socket, 429, 'Too Many Requests');
+  let opened = false;
+  // Thư viện ws gọi hàm này ngay (không có verifyClient), nên biết được bắt tay có thành công không.
   guestWss.handleUpgrade(req, socket, head, (ws) => {
+    opened = true;
+    // Chưa đăng nhập sau WS_LOGIN_TIMEOUT_MS thì đóng: không ai giữ chỗ mãi. Đăng nhập (tin `auth`) thì trả chỗ.
+    const timer = setTimeout(() => {
+      if (!ws.userId) ws.close(4008, 'login timeout');
+    }, WS_LOGIN_TIMEOUT_MS);
+    timer.unref();
+    ws.releaseGuestSlot = () => {
+      clearTimeout(timer);
+      release();
+    };
+    ws.once('close', ws.releaseGuestSlot);
     // Vẫn nằm trong wss.clients: đăng nhập bằng tin `auth` thì nhận tin như mọi thiết bị khác.
     wss.clients.add(ws);
     ws.once('close', () => wss.clients.delete(ws));
     wss.emit('connection', ws, req);
   });
+  if (!opened) release();
 });
 
 export function sanitizeUser(u) {

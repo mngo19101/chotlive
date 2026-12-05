@@ -23,6 +23,7 @@
   "private": true,
   "dependencies": {
     "express": "^5.3.0",
+    "proxy-addr": "^2.0.8",
     "tiktok-live-connector": "^2.5.0",
     "ws": "^8.23.1"
   }

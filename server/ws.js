@@ -85,6 +85,8 @@ const onConnection = safely('ws connection', (ws, req) => {
         return;
       }
       const prevUid = ws.userId;
+      // Đã đăng nhập: không còn tính là kết nối chưa đăng nhập, không bị đóng vì chờ quá lâu.
+      ws.releaseGuestSlot?.();
       ws.userId = u.id;
       ws.token = String(msg.token).replace(/^Bearer\s+/i, '').trim();
       ws.userRole = u.role;

@@ -24,6 +24,12 @@ export const SYNC_MESSAGES_PER_MINUTE = 600;
 export const SYNC_BYTES_PER_MINUTE = 64 * MB;
 /** Gói gửi khi chưa đăng nhập chỉ cần chứa token. */
 export const MAX_UNAUTHENTICATED_WS_BYTES = 64 * 1024;
+/**
+ * Kết nối WebSocket chưa đăng nhập (chỉ trang đăng nhập web mở, app luôn nối kèm token): tối đa mỗi IP
+ * và cả server. Quá mức thì từ chối bắt tay (429); trang web tự nối lại sau vài giây.
+ */
+export const MAX_GUEST_WS_PER_IP = 20;
+export const MAX_GUEST_WS_TOTAL = 1000;
 /** Mọi API trừ đồng bộ và in LAN. */
 export const SMALL_JSON_LIMIT = '100kb';
 export const SYNC_JSON_LIMIT = '10mb';

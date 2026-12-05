@@ -19,6 +19,11 @@ export const MAX_PASSWORD_LENGTH = 128;
 export const MAX_USERNAME_LENGTH = 32;
 /** Dữ liệu đồng bộ lần đầu của một shop lớn vẫn lọt, gói lớn hơn thì coi là bất thường. */
 export const MAX_WS_MESSAGE_BYTES = 32 * 1024 * 1024;
+/**
+ * Kết nối WebSocket chưa đăng nhập sau chừng này thì bị đóng (mã 4008), để không ai giữ chỗ mãi.
+ * Trang đăng nhập web tự nối lại. Biến môi trường chỉ để test đặt ngắn lại.
+ */
+export const WS_LOGIN_TIMEOUT_MS = Number(process.env.WS_LOGIN_TIMEOUT_MS) || 10 * 60 * 1000;
 export const TOKEN_TTL_MS = (Number(process.env.TOKEN_TTL_DAYS) || 30) * 24 * 60 * 60 * 1000;
 /** Số bình luận mới nhất giữ sẵn trong dữ liệu đồng bộ. Toàn bộ nằm trong bảng live_comments. */
 export const COMMENT_WINDOW = 500;
