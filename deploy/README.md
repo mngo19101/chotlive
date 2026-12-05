@@ -133,13 +133,23 @@ Script tắt server, đổi thư mục, bật lại, rồi đợi xem server có
 ssh -i KHOA ubuntu@IP "sudo bash /opt/chotlive/deploy/update.sh rollback"
 ```
 
-Code cũ được giữ ở `/opt/chotlive-old` cho tới lần cập nhật sau. Quay lại không làm mất dữ liệu; kết nối Viettel Post được trả về bản chưa mã hoá mà code cũ đọc được.
+Code cũ được giữ ở `/opt/chotlive-old` cho tới lần cập nhật sau. Quay lại không làm mất dữ liệu.
+
+**Token Viettel Post chưa mã hoá.** Chỉ lần đầu cập nhật lên bản có mã hoá token, bước 1 giữ một bản token **chưa mã hoá** ở `/var/backups/chotlive/vtp-connections.truoc-khi-ma-hoa.json`, vì code cũ không đọc được token đã mã hoá. Quay lại code đó thì script trả bản này về. Code cũ đã biết mã hoá thì không cần bản này: script không tạo nó, và tự xoá bản còn sót khi đổi code thành công. Quay lại code đó cũng không chép bản cũ đè lên kết nối mới.
+
+**4. Code mới chạy ổn** (sau vài ngày): xoá ngay bản token chưa mã hoá, không đợi tới lần cập nhật sau:
+
+```powershell
+ssh -i KHOA ubuntu@IP "sudo bash /opt/chotlive/deploy/update.sh finish"
+```
+
+Sau lệnh này, `rollback` về code chưa biết mã hoá bị chặn, vì code đó không đọc được token và mọi shop sẽ phải dán lại token Viettel Post. Vẫn muốn quay lại thì chạy `sudo FORCE_ROLLBACK=1 bash /opt/chotlive/deploy/update.sh rollback`.
 
 ## Sao lưu và khôi phục
 
 Bản sao nằm ở `/var/backups/chotlive`, tạo lúc 3 giờ sáng (giờ VPS), giữ 5 bản. **Các bản này vẫn nằm trên cùng VPS**, nên VPS hỏng là mất cả. Hãy bật sao lưu lên Google Drive theo [backup/README.md](../backup/README.md): mỗi ngày một bản đã mã hoá, có cảnh báo Telegram khi bị trễ.
 
-Bản sao chỉ chứa CSDL `susu.db`, không chứa token Viettel Post, nên tải bản sao về máy khác không làm lộ token. Token nằm ở `/var/lib/chotlive/vtp-connections.json`, được mã hoá bằng khoá `VTP_SECRET_KEY` trong `/etc/chotlive.env`. Khôi phục sang VPS mới mà không mang theo hai file này thì mỗi shop dán lại token Viettel Post một lần.
+Bản sao chỉ chứa CSDL `susu.db`, không chứa token Viettel Post, nên tải bản sao về máy khác không làm lộ token. (Riêng bản token chưa mã hoá ở mục cập nhật phía trên nằm chung thư mục này, cho tới khi chạy `update.sh finish` hoặc lần cập nhật sau.) Token nằm ở `/var/lib/chotlive/vtp-connections.json`, được mã hoá bằng khoá `VTP_SECRET_KEY` trong `/etc/chotlive.env`. Khôi phục sang VPS mới mà không mang theo hai file này thì mỗi shop dán lại token Viettel Post một lần.
 
 Sao lưu ngay:
 
