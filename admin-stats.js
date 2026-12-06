@@ -2,9 +2,14 @@
  * Số liệu giám sát cho Admin: đơn, doanh thu, phiên live theo tháng của từng tài khoản.
  * Hàm thuần, không đọc CSDL: máy chủ đưa dữ liệu vào, test gọi thẳng được.
  *
+ * Tiền tính y như trang Doanh số (dùng chung `moneyEvents`): món nào tính vào ngày chốt món đó, nên đơn mở từ
+ * tháng trước rồi chốt thêm sang tháng này chỉ cộng phần chốt trong tháng này, khớp với web và app.
+ *
  * Ngày và tháng tính theo giờ Việt Nam (UTC+7, không đổi giờ mùa hè), không theo múi giờ của máy chủ:
  * máy chủ trên AWS chạy giờ UTC, tính theo đó thì đơn chốt lúc 0g–7g sáng bị cộng vào ngày hôm trước.
  */
+import { moneyEvents } from './public/js/sales.js';
+
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 export const DAILY_DAYS = 30;
@@ -35,13 +40,6 @@ export function monthPeriods(now) {
 
 const itemAmount = (it) => (Number(it?.price) || 0) * (Number(it?.qty) || 1);
 
-/** Tiền một đơn: tổng đơn nếu có (đã gồm ship, giảm giá), không thì cộng các món. */
-export function orderAmount(o) {
-  const total = Number(o?.total);
-  if (o?.total != null && Number.isFinite(total)) return total;
-  return (Array.isArray(o?.items) ? o.items : []).reduce((s, it) => s + itemAmount(it), 0);
-}
-
 const liveOrders = (state) => (Array.isArray(state?.orders) ? state.orders : []).filter((o) => o && o.status !== 'cancelled');
 
 export function growthPct(cur, prev) {
@@ -64,22 +62,28 @@ export function computeUserStats(state, now = Date.now()) {
   let ordersPrev = 0;
   let revenueMonth = 0;
   let revenuePrev = 0;
+  // Một đơn được đếm ở tháng (ngày) có món chốt vào đơn đó, như cách app đếm đơn trong một khoảng.
   for (const o of orders) {
-    const ts = Number(o.ts) || 0;
-    if (!ts) continue;
-    const amount = orderAmount(o);
-    if (inRange(ts, month)) {
-      ordersMonth++;
-      revenueMonth += amount;
-    } else if (inRange(ts, prevMonth)) {
-      ordersPrev++;
-      revenuePrev += amount;
+    let inMonth = false;
+    let inPrev = false;
+    const days = new Set();
+    for (const e of moneyEvents(o)) {
+      if (inRange(e.ts, month)) {
+        revenueMonth += e.amount;
+        inMonth = true;
+      } else if (inRange(e.ts, prevMonth)) {
+        revenuePrev += e.amount;
+        inPrev = true;
+      }
+      const d = dayIndex(e.ts);
+      if (d >= firstDay && d <= today) {
+        daily[d - firstDay].revenue += e.amount;
+        days.add(d);
+      }
     }
-    const d = dayIndex(ts);
-    if (d >= firstDay && d <= today) {
-      daily[d - firstDay].orders++;
-      daily[d - firstDay].revenue += amount;
-    }
+    if (inMonth) ordersMonth++;
+    if (inPrev) ordersPrev++;
+    for (const d of days) daily[d - firstDay].orders++;
   }
 
   // Mỗi món trong đơn biết nó chốt từ phiên live nào: đếm đơn và tiền theo phiên.

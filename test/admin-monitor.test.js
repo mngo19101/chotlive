@@ -17,7 +17,6 @@ import {
   growthPct,
   isExpiringSoon,
   monthPeriods,
-  orderAmount,
   VN_OFFSET_MS
 } from '../admin-stats.js';
 
@@ -125,9 +124,43 @@ describe('số liệu tháng', () => {
     );
   });
 
-  test('tiền đơn, tăng trưởng', () => {
-    assert.equal(orderAmount({ total: 0, items: [{ price: 5, qty: 2 }] }), 0);
-    assert.equal(orderAmount({ items: [{ price: 5, qty: 2 }, { price: 3 }] }), 13);
+  test('đơn mở từ tháng trước rồi chốt thêm: mỗi tháng chỉ tính phần món chốt trong tháng đó (như web và app)', () => {
+    const now = vn(2026, 12, 6, 20);
+    const state = {
+      orders: [
+        {
+          id: 'mo',
+          status: 'new',
+          ts: vn(2026, 12, 5, 19),
+          total: 380000,
+          items: [
+            { price: 100000, qty: 1, ts: vn(2026, 11, 3, 19) },
+            { price: 80000, qty: 1, ts: vn(2026, 11, 3, 19, 5) },
+            { price: 200000, qty: 1, ts: vn(2026, 12, 5, 19) }
+          ]
+        }
+      ]
+    };
+    const s = computeUserStats(state, now);
+    assert.equal(s.revenueMonth, 200000);
+    assert.equal(s.ordersMonth, 1);
+    assert.equal(s.revenuePrev, 180000);
+    assert.equal(s.ordersPrev, 1);
+    assert.equal(s.daily.find((d) => d.day === dayIndex(vn(2026, 12, 5))).revenue, 200000);
+  });
+
+  test('phí ship và giảm giá tính vào ngày của đơn, như trang Doanh số', () => {
+    const now = vn(2026, 12, 6, 20);
+    const s = computeUserStats(
+      { orders: [{ id: 'x', status: 'printed', ts: vn(2026, 12, 6, 10), total: 125000, items: [{ price: 100000, qty: 1, ts: vn(2026, 12, 6, 9) }] }] },
+      now
+    );
+    assert.equal(s.revenueMonth, 125000);
+    assert.equal(s.ordersMonth, 1);
+    assert.equal(s.daily.at(-1).orders, 1);
+  });
+
+  test('tăng trưởng', () => {
     assert.equal(growthPct(15, 10), 50);
     assert.equal(growthPct(5, 0), null);
   });

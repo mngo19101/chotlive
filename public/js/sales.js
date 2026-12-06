@@ -23,7 +23,8 @@ const addDays = (dayStart, n) => {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
-function moneyEvents(order) {
+/** Tiền một đơn tách theo thời điểm: từng món vào lúc chốt món đó, phần ship/giảm giá vào lúc của đơn. */
+export function moneyEvents(order) {
   if (!order || order.status === 'cancelled') return [];
   const orderTs = Number(order.ts) || 0;
   const items = Array.isArray(order.items) ? order.items : [];

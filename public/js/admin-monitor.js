@@ -217,7 +217,7 @@ function renderOverview() {
     kpi('Đang live lúc này', `${t.liveNow ? '<span class="adm-live-dot"></span>' : ''}${fmtN(t.liveNow)}`, `${fmtN(t.onlineDevices)} thiết bị đang mở app`),
     kpi(`Đơn chốt tháng ${m}`, fmtN(t.ordersMonth), `${growthHtml(growth(t.ordersMonth, t.ordersPrev))} so với cùng kỳ T${overview.prevMonthNumber}`, 'hl'),
     kpi(`Bình luận tháng ${m}`, fmtN(t.commentsMonth), rate),
-    kpi(`Doanh thu tháng ${m}`, fmtMoney(t.revenueMonth), 'Cộng tiền các đơn chưa huỷ'),
+    kpi(`Doanh thu tháng ${m}`, fmtMoney(t.revenueMonth), 'Tính như trang Doanh số: món nào vào ngày chốt món đó'),
     kpi('Vận đơn VTP tháng này', fmtN(t.waybillsMonth), `${fmtN(t.waybillsReturned)} hoàn · ${fmtN(t.waybillsCancelled)} huỷ`),
     kpi('Sắp hết hạn', fmtN(t.expiring), `${fmtN(t.expired)} đã hết hạn chưa gia hạn`, t.expiring ? 'warn' : '')
   ].join('');
