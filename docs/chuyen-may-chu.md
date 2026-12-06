@@ -2,7 +2,7 @@
 
 Toàn bộ những gì đang chạy trên máy chủ (code, dữ liệu, cấu hình, khoá) được đóng vào **một file**
 `chotlive-goi-<ngày giờ>.tar.gz`. Trên laptop, các gói nằm ở `data\goi-chuyen-may\`.
-Có file đó và một máy Ubuntu mới là dựng lại được y như cũ.
+Có file đó và một máy Ubuntu mới (hoặc một máy Mac, xem mục "Chạy trên máy Mac") là dựng lại được y như cũ.
 
 ## 0. LUẬT CHO AI (đọc trước khi làm bất cứ gì)
 
@@ -94,6 +94,51 @@ ssh -i KHOA ubuntu@IP "sudo THU_NGHIEM=1 bash /tmp/khoi-phuc.sh cai /tmp/TEN_GOI
 Bản thử không có token Viettel Post, bot Telegram, sao lưu Drive và không nối lại live, nên không đụng tới máy thật.
 Đăng nhập xem dữ liệu đủ là được, rồi xoá máy tạm.
 
+## Chạy trên máy Mac (không cần máy ảo)
+
+Dùng `khoi-phuc-mac.sh` (có sẵn trong gói, hoặc `deploy/khoi-phuc-mac.sh` trong repo) thay cho `khoi-phuc.sh`.
+Chạy được trên macOS 13 trở lên, chip Apple (M1, M2…) hoặc Intel. Script tự cài Node.js nếu máy chưa có,
+tạo dịch vụ tự bật khi khởi động máy (không cần đăng nhập), lịch sao lưu 3 giờ sáng, và tắt chế độ ngủ của máy.
+
+**Trước khi cài (người dùng tự làm):**
+- Chọn cách mở server ra internet, vì mạng nhà thường không có IP công khai:
+  - **Tailscale Funnel**: cài app Tailscale từ tailscale.com/download, đăng nhập. Địa chỉ có dạng `https://<tên-máy>.<tailnet>.ts.net`.
+    Lần đầu Tailscale có thể đưa một đường link để cho phép Funnel: mở link đó, bấm cho phép.
+  - **Cloudflare Tunnel** (cần tên miền riêng đã đưa lên Cloudflare): tạo tunnel trỏ tới `http://localhost:3000`, rồi dùng địa chỉ `https://ten-mien`.
+- Bật **Tự động đăng nhập** cho tài khoản sẽ chạy server (Cài đặt hệ thống > Người dùng và nhóm) nếu dùng Tailscale,
+  vì app Tailscale chỉ chạy khi đã đăng nhập. Máy bật FileVault thì không tự đăng nhập được: sau khi mất điện phải nhập mật khẩu.
+- Máy Mac phải cắm điện, có mạng và luôn bật. MacBook gập nắp vẫn ngủ dù đã tắt chế độ ngủ.
+
+**Cài** (trong ứng dụng Terminal trên máy Mac, bằng tài khoản thường, KHÔNG gõ `sudo`; script tự hỏi mật khẩu máy):
+
+```bash
+bash khoi-phuc-mac.sh kiem-tra ~/Downloads/TEN_GOI
+```
+
+```bash
+bash khoi-phuc-mac.sh cai ~/Downloads/TEN_GOI tailscale
+```
+
+Thay `tailscale` bằng `https://ten-mien` nếu dùng Cloudflare Tunnel, hoặc `noi-bo` để thử (chỉ mở được trên chính máy đó).
+Thêm `THU_NGHIEM=1` phía trước để cài bản thử như trên Ubuntu. Máy Mac chưa có Node.js thì bỏ qua `kiem-tra`: `cai` tự cài Node rồi tự kiểm tra gói.
+
+| Trên máy Mac | Đường dẫn |
+|---|---|
+| Code | `/opt/chotlive` |
+| Dữ liệu | `/opt/chotlive-data` |
+| Cấu hình (có khoá) | `/etc/chotlive.env` |
+| Bản sao lưu hằng đêm | `/opt/chotlive-backups` |
+| Nhật ký | `/Library/Logs/ChotLive/server.log` |
+| Dịch vụ | `/Library/LaunchDaemons/com.chotlive.server.plist` |
+
+Xem tình trạng, tắt, bật lại: `bash /opt/chotlive/deploy/khoi-phuc-mac.sh trang-thai` (hoặc `dung`, `bat`).
+
+**Đóng gói lại từ máy Mac** (để chuyển đi máy khác): `sudo DUNG_SERVER=1 bash /opt/chotlive/deploy/dong-goi.sh ~/Desktop`.
+Gói tạo trên Mac khôi phục được lên Ubuntu bằng `khoi-phuc.sh` và ngược lại. Script tự đổi đường dẫn dữ liệu cho đúng máy mới.
+
+Cập nhật code trên máy Mac chưa có script riêng (`deploy/update.sh` chỉ dành cho Ubuntu): `dung`, thay code trong `/opt/chotlive`
+bằng code mới, chạy `npm ci --omit=dev` trong đó, rồi `bat`.
+
 ## Trong gói có gì
 
 | Trong gói | Trên máy chủ |
@@ -103,7 +148,7 @@ Bản thử không có token Viettel Post, bot Telegram, sao lưu Drive và khô
 | `data/` còn lại | `/var/lib/chotlive`: kết nối Viettel Post (token đã mã hoá), cấu hình rclone, danh mục phường xã |
 | `etc/chotlive.env` | `/etc/chotlive.env`: `VTP_SECRET_KEY`, mật khẩu, Telegram, sao lưu |
 | `etc/Caddyfile`, `etc/cron-chotlive-backup` | để tham khảo; `setup.sh` tự tạo lại theo địa chỉ mới |
-| `khoi-phuc.sh`, `DOC-TOI-TRUOC.md` | script khôi phục và chính hướng dẫn này |
+| `khoi-phuc.sh`, `khoi-phuc-mac.sh`, `dong-goi.sh`, `DOC-TOI-TRUOC.md` | script khôi phục (Ubuntu, Mac), script đóng gói và chính hướng dẫn này |
 | `THONG-TIN.txt`, `SHA256SUMS` | giờ tạo, địa chỉ cũ, số dòng từng bảng; mã kiểm tra từng file |
 
 Không có trong gói: các bản sao lưu cũ trong `/var/backups/chotlive` (bản hằng ngày đã được tải về laptop ở

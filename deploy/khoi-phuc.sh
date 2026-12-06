@@ -149,6 +149,7 @@ cai_dat() {
   check "$G"
   local OLD_DOMAIN=""
   [ -f "$G/etc/Caddyfile" ] && OLD_DOMAIN="$(grep -m1 -E '^[^#[:space:]][^[:space:]]* *\{' "$G/etc/Caddyfile" | awk '{print $1}')"
+  [ -z "$OLD_DOMAIN" ] && OLD_DOMAIN="$(sed -n 's/\r$//; s#^PUBLIC_URL=https\{0,1\}://##p' "$G/etc/chotlive.env" | sed 's#/.*##' | head -1)"
 
   say "Đặt code vào $APP_DIR"
   [ -e "$APP_DIR" ] && mv "$APP_DIR" "$APP_DIR.truoc-khoi-phuc-$STAMP"
@@ -159,7 +160,8 @@ cai_dat() {
 
   say "Đặt cấu hình $ENV_FILE (giữ nguyên khoá Viettel Post và các mật khẩu cũ)"
   [ -f "$ENV_FILE" ] && cp -p "$ENV_FILE" "$ENV_FILE.truoc-khoi-phuc-$STAMP"
-  (umask 077 && sed 's/\r$//' "$G/etc/chotlive.env" >"$ENV_FILE")
+  # Gói tạo trên máy Mac: đổi đường dẫn dữ liệu sang của máy Linux; rclone ở đây tìm theo PATH.
+  (umask 077 && sed -e 's/\r$//' -e "s#/opt/chotlive-data#$DATA_DIR#g" -e '/^BACKUP_RCLONE_PATH=/d' "$G/etc/chotlive.env" >"$ENV_FILE")
   set_env PUBLIC_URL "https://$DOMAIN"
   if [ "${THU_NGHIEM:-}" = 1 ]; then
     sed -i -E '/^(TELEGRAM_BOT_TOKEN|TELEGRAM_ADMIN_CHAT_ID|BACKUP_PASSPHRASE|BACKUP_RCLONE_REMOTE|BACKUP_RCLONE_CONFIG)=/d' "$ENV_FILE"

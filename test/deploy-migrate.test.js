@@ -83,7 +83,7 @@ test('gói có đủ code (không có node_modules), dữ liệu, cấu hình v�
   const { file, out } = await packServer();
   const names = (await list(file)).map((n) => n.replace(/^[^/]+\//, ''));
   for (const n of ['code/server.js', 'code/deploy/setup.sh', 'data/susu.db', 'data/vtp-connections.json', 'data/rclone.conf',
-    'etc/chotlive.env', 'etc/Caddyfile', 'khoi-phuc.sh', 'THONG-TIN.txt', 'SHA256SUMS']) {
+    'etc/chotlive.env', 'etc/Caddyfile', 'khoi-phuc.sh', 'khoi-phuc-mac.sh', 'dong-goi.sh', 'THONG-TIN.txt', 'SHA256SUMS']) {
     assert.ok(names.includes(n), `thiếu ${n}`);
   }
   assert.ok(!names.some((n) => n.includes('node_modules')), 'không được mang node_modules');

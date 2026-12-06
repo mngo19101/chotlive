@@ -63,6 +63,7 @@ try {
   $files = @{
     'dong-goi.sh'      = 'deploy\dong-goi.sh'
     'khoi-phuc.sh'     = 'deploy\khoi-phuc.sh'
+    'khoi-phuc-mac.sh' = 'deploy\khoi-phuc-mac.sh'
     'DOC-TOI-TRUOC.md' = 'docs\chuyen-may-chu.md'
   }
   foreach ($name in $files.Keys) {
