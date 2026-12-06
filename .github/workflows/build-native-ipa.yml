@@ -10,7 +10,6 @@ on:
   push:
     paths:
       - 'ios-native/**'
-      - 'public/img/icon-512.png'
       - '.github/workflows/build-native-ipa.yml'
 
 jobs:
@@ -21,10 +20,6 @@ jobs:
 
       - name: Cài XcodeGen
         run: brew install xcodegen
-
-      - name: Tạo icon 1024 từ public/img/icon-512.png
-        run: |
-          sips -z 1024 1024 public/img/icon-512.png --out ios-native/ChotLive/Assets.xcassets/AppIcon.appiconset/icon.png
 
       - name: Tạo project Xcode
         working-directory: ios-native
