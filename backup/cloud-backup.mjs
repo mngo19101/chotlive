@@ -5,6 +5,8 @@
  *   list                   liệt kê các bản sao đang có trên đám mây
  *   test-restore [tên]     tải một bản về, giải mã, kiểm tra. KHÔNG đụng tới dữ liệu đang dùng
  *   restore [tên] --yes    thay dữ liệu đang dùng bằng một bản sao (phải tắt server trước)
+ *   export [tên] <file>    tải một bản về, giải mã, kiểm tra rồi ghi ra <file> (để khôi phục sang máy khác).
+ *                          KHÔNG đụng tới dữ liệu đang dùng
  * Không ghi tên thì dùng bản mới nhất.
  */
 import fs from 'node:fs';
@@ -70,6 +72,32 @@ const commands = {
     }
   },
 
+  async export(args) {
+    requireEnabled();
+    const pos = args.filter((a) => !a.startsWith('--'));
+    const [name, out] = pos.length >= 2 ? pos : [undefined, pos[0]];
+    if (!out || /^chotlive-\d{8}-\d{6}\.db\.gz\.enc$/.test(out)) {
+      console.error('Dùng: export [tên bản sao] <file-ra>, ví dụ: export chotlive-20261206-001500.db.gz.enc susu-drive.db');
+      process.exit(1);
+    }
+    const dest = path.resolve(out);
+    if (fs.existsSync(dest)) {
+      console.error(`${dest} đã có. Chọn tên file khác, lệnh này không ghi đè.`);
+      process.exit(1);
+    }
+    console.log('Đang tải bản sao từ đám mây...');
+    const got = await fetchBackup(cfg, name);
+    try {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(got.dbFile, dest, fs.constants.COPYFILE_EXCL);
+      console.log(`Đã xuất ${got.entry.name} (tạo lúc ${fmtTime(got.entry.at)}) ra ${dest}`);
+      console.log(`Trong đó: ${countsText(got.counts)}`);
+      console.log('Dữ liệu đang dùng không bị đụng tới. File này KHÔNG mã hoá: giữ kín, xoá sau khi khôi phục xong.');
+    } finally {
+      got.cleanup();
+    }
+  },
+
   async restore(args) {
     requireEnabled();
     const name = args.find((a) => !a.startsWith('--'));
@@ -103,7 +131,7 @@ const commands = {
 const [name = '', ...args] = process.argv.slice(2);
 const command = commands[name];
 if (!command) {
-  console.error('Lệnh: run | status | list | test-restore [tên] | restore [tên] --yes');
+  console.error('Lệnh: run | status | list | test-restore [tên] | restore [tên] --yes | export [tên] <file>');
   process.exit(1);
 }
 try {

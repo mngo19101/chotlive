@@ -48,7 +48,8 @@ async function packServer({ envKey = KEY } = {}) {
   fs.writeFileSync(path.join(app, 'node_modules', 'x', 'big.js'), 'x');
   for (const f of ['backup.mjs', 'setup.sh']) fs.copyFileSync(path.join(ROOT, 'deploy', f), path.join(app, 'deploy', f));
   const db = new DatabaseSync(path.join(data, 'susu.db'));
-  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE users (id TEXT PRIMARY KEY, data TEXT); INSERT INTO users VALUES ('u1', '{}'), ('u2', '{}')");
+  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE users (id TEXT PRIMARY KEY, data TEXT); INSERT INTO users VALUES ('u1', '{}'), ('u2', '{}');" +
+    "CREATE TABLE orders (id TEXT PRIMARY KEY, data TEXT); INSERT INTO orders VALUES ('o1', '{}'), ('o2', '{}'), ('o3', '{}')");
   db.close();
   fs.writeFileSync(path.join(data, 'vtp-connections.json'), JSON.stringify({ u1: { siteToken: encrypt(KEY, TOKEN), phone: '0900' } }));
   fs.writeFileSync(path.join(data, 'rclone.conf'), '[drive]\n');
@@ -83,7 +84,7 @@ test('gói có đủ code (không có node_modules), dữ liệu, cấu hình v�
   const { file, out } = await packServer();
   const names = (await list(file)).map((n) => n.replace(/^[^/]+\//, ''));
   for (const n of ['code/server.js', 'code/deploy/setup.sh', 'data/susu.db', 'data/vtp-connections.json', 'data/rclone.conf',
-    'etc/chotlive.env', 'etc/Caddyfile', 'khoi-phuc.sh', 'khoi-phuc-mac.sh', 'dong-goi.sh', 'THONG-TIN.txt', 'SHA256SUMS']) {
+    'etc/chotlive.env', 'etc/Caddyfile', 'khoi-phuc.sh', 'khoi-phuc-mac.sh', 'khoi-phuc-windows.ps1', 'dong-goi.sh', 'THONG-TIN.txt', 'SHA256SUMS']) {
     assert.ok(names.includes(n), `thiếu ${n}`);
   }
   assert.ok(!names.some((n) => n.includes('node_modules')), 'không được mang node_modules');
@@ -132,4 +133,36 @@ test('kiem-tra: file không phải gói thì báo lỗi rõ ràng', { skip }, as
   const r = await run(RESTORE, ['kiem-tra', f]);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /Không giải nén được/);
+});
+
+/** Một CSDL "bản sao hằng ngày" có n đơn. */
+function dailyDb(dir, name, orders) {
+  const f = path.join(dir, name);
+  const db = new DatabaseSync(f);
+  db.exec("CREATE TABLE users (id TEXT PRIMARY KEY, data TEXT); CREATE TABLE orders (id TEXT PRIMARY KEY, data TEXT)");
+  for (let i = 0; i < orders; i++) db.prepare('INSERT INTO orders VALUES (?, ?)').run(`o${i}`, '{}');
+  db.close();
+  return f;
+}
+
+test('CSDL_MOI: bản nhiều đơn hơn gói thì dùng được; ít đơn hơn thì dừng, trừ khi CHAP_NHAN_IT_DON=1', { skip }, async () => {
+  const { t, file } = await packServer();
+  const newer = await run(RESTORE, ['kiem-tra', file], { CSDL_MOI: dailyDb(t, 'susu-moi.db', 5) });
+  assert.equal(newer.code, 0, newer.out);
+  assert.match(newer.out, /CSDL trong gói: 2 tài khoản, 3 đơn/);
+  assert.match(newer.out, /CSDL_MOI: +0 tài khoản, 5 đơn/);
+
+  const older = dailyDb(t, 'susu-cu.db', 1);
+  const refused = await run(RESTORE, ['kiem-tra', file], { CSDL_MOI: older });
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /1 < 3/);
+  assert.match(refused.out, /CHAP_NHAN_IT_DON=1/);
+  const forced = await run(RESTORE, ['kiem-tra', file], { CSDL_MOI: older, CHAP_NHAN_IT_DON: '1' });
+  assert.equal(forced.code, 0, forced.out);
+
+  const junk = path.join(t, 'rac.db');
+  fs.writeFileSync(junk, 'khong phai sqlite');
+  const bad = await run(RESTORE, ['kiem-tra', file], { CSDL_MOI: junk });
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.out, /CSDL_MOI không dùng được/);
 });

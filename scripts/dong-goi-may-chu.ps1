@@ -64,6 +64,7 @@ try {
     'dong-goi.sh'      = 'deploy\dong-goi.sh'
     'khoi-phuc.sh'     = 'deploy\khoi-phuc.sh'
     'khoi-phuc-mac.sh' = 'deploy\khoi-phuc-mac.sh'
+    'khoi-phuc-windows.ps1' = 'deploy\khoi-phuc-windows.ps1'
     'DOC-TOI-TRUOC.md' = 'docs\chuyen-may-chu.md'
   }
   foreach ($name in $files.Keys) {

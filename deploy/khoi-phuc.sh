@@ -11,6 +11,9 @@
 #   THU_NGHIEM=1  cài thử, KHÔNG đụng tới bên ngoài: bỏ token Viettel Post, bot Telegram, sao lưu Google Drive,
 #                 và không nối lại các live. Dùng để thử gói trên một máy tạm khi máy cũ vẫn đang chạy.
 #   GHI_DE=1      máy này đã có dữ liệu ChốtLive: vẫn cài, dữ liệu cũ được dời sang thư mục *.truoc-khoi-phuc-*.
+#   CSDL_MOI=/duong/dan/susu-....db  dùng CSDL này thay cho CSDL trong gói (khi có bản mới hơn gói, ví dụ máy cũ đã chết
+#                 và bản sao hằng ngày trên laptop mới hơn gói hằng tuần). Khoá, token, cấu hình vẫn lấy từ gói.
+#                 CSDL_MOI ít đơn hơn CSDL trong gói (có thể cũ hơn gói) thì dừng, trừ khi thêm CHAP_NHAN_IT_DON=1.
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/chotlive}"
@@ -108,6 +111,32 @@ check() {
   say "Gói dùng được."
 }
 
+# CSDL_MOI: CSDL mới hơn bản trong gói (bản sao hằng ngày tải về laptop, hoặc bản lấy từ Google Drive đã giải mã).
+# Kiểm tra trước khi đụng vào gì, in số tài khoản và đơn của cả hai để so.
+check_newer_db() {
+  local NODE_BIN="$1" G="$2"
+  [ -f "$CSDL_MOI" ] || die "Không thấy CSDL_MOI: $CSDL_MOI"
+  "$NODE_BIN" --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const info = (f) => {
+      const db = new DatabaseSync(f, { readOnly: true });
+      if (db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok") throw new Error(f + " bị hỏng");
+      const n = (t) => { try { return db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n; } catch { return "?"; } };
+      const r = { text: `${n("users")} tài khoản, ${n("orders")} đơn, ${n("customers")} khách`, orders: n("orders") };
+      db.close();
+      return r;
+    };
+    let a, b;
+    try { a = info(process.argv[1]); b = info(process.argv[2]); } catch (e) { console.error("LỖI: " + e.message); process.exit(1); }
+    console.log(`    CSDL trong gói: ${a.text}`);
+    console.log(`    CSDL_MOI:       ${b.text}`);
+    if (typeof a.orders === "number" && typeof b.orders === "number" && b.orders < a.orders && process.env.CHAP_NHAN_IT_DON !== "1") {
+      console.error(`LỖI: CSDL_MOI có ít đơn hơn CSDL trong gói (${b.orders} < ${a.orders}): nhiều khả năng nó CŨ hơn gói. Chỉ dùng CSDL_MOI khi nó mới hơn gói. Chắc chắn vẫn dùng (ví dụ đã xoá bớt đơn) thì thêm CHAP_NHAN_IT_DON=1.`);
+      process.exit(3);
+    }
+  ' "$G/data/susu.db" "$CSDL_MOI" || die "CSDL_MOI không dùng được."
+}
+
 set_env() {
   sed -i "/^$1=/d" "$ENV_FILE"
   printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
@@ -147,6 +176,7 @@ cai_dat() {
   local G
   G="$(unpack "$GOI")"
   check "$G"
+  if [ -n "${CSDL_MOI:-}" ]; then check_newer_db node "$G"; fi
   local OLD_DOMAIN=""
   [ -f "$G/etc/Caddyfile" ] && OLD_DOMAIN="$(grep -m1 -E '^[^#[:space:]][^[:space:]]* *\{' "$G/etc/Caddyfile" | awk '{print $1}')"
   [ -z "$OLD_DOMAIN" ] && OLD_DOMAIN="$(sed -n 's/\r$//; s#^PUBLIC_URL=https\{0,1\}://##p' "$G/etc/chotlive.env" | sed 's#/.*##' | head -1)"
@@ -176,6 +206,11 @@ cai_dat() {
   chown -R "$APP_USER:$APP_USER" "$DATA_DIR"
   chmod 640 "$DATA_DIR/susu.db"
   for f in vtp-connections.json rclone.conf vtp-secret.key; do [ -f "$DATA_DIR/$f" ] && chmod 600 "$DATA_DIR/$f"; done
+  if [ -n "${CSDL_MOI:-}" ]; then
+    install -o "$APP_USER" -g "$APP_USER" -m 640 "$CSDL_MOI" "$DATA_DIR/susu.db"
+    rm -f "$DATA_DIR/susu.db-wal" "$DATA_DIR/susu.db-shm"
+    say "Dùng CSDL mới hơn: $(basename "$CSDL_MOI")"
+  fi
   if [ "${THU_NGHIEM:-}" = 1 ]; then
     rm -f "$DATA_DIR/vtp-connections.json" "$DATA_DIR/rclone.conf" "$DATA_DIR/vtp-secret.key"
     sudo -u "$APP_USER" node --no-warnings --input-type=commonjs - "$DATA_DIR/susu.db" <<'JS'
@@ -229,7 +264,9 @@ JS
 case "${1:-}" in
   kiem-tra)
     [ -n "${2:-}" ] || die "Dùng: bash khoi-phuc.sh kiem-tra GOI.tar.gz"
-    check "$(unpack "$2")"
+    G="$(unpack "$2")"
+    check "$G"
+    if [ -n "${CSDL_MOI:-}" ]; then check_newer_db node "$G"; fi
     ;;
   cai)
     [ -n "${2:-}" ] && [ -n "${3:-}" ] || die "Dùng: sudo bash khoi-phuc.sh cai GOI.tar.gz TEN_MIEN|tu-dong"

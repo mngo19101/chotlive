@@ -14,7 +14,8 @@
     "backup:status": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs status",
     "backup:list": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs list",
     "backup:test-restore": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs test-restore",
-    "backup:restore": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs restore"
+    "backup:restore": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs restore",
+    "backup:export": "node --env-file-if-exists=.env --no-warnings backup/cloud-backup.mjs export"
   },
   "engines": {
     "node": ">=22.13"

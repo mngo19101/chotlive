@@ -98,7 +98,7 @@ cp "$ENV_FILE" "$G/etc/chotlive.env"
 [ -f "$CADDYFILE" ] && cp "$CADDYFILE" "$G/etc/Caddyfile"
 [ -f "$CRON_FILE" ] && cp "$CRON_FILE" "$G/etc/cron-chotlive-backup"
 cp "$HERE/khoi-phuc.sh" "$G/khoi-phuc.sh"
-for s in khoi-phuc-mac.sh dong-goi.sh; do
+for s in khoi-phuc-mac.sh khoi-phuc-windows.ps1 dong-goi.sh; do
   [ -f "$HERE/$s" ] && cp "$HERE/$s" "$G/$s"
 done
 [ -f "$HERE/DOC-TOI-TRUOC.md" ] && cp "$HERE/DOC-TOI-TRUOC.md" "$G/DOC-TOI-TRUOC.md"

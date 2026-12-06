@@ -192,6 +192,35 @@ test('lệnh restore: máy trống lấy lại đủ dữ liệu; thiếu --yes 
   assert.equal(countsOf(path.join(dataDir, 'sync', 'before-replace', kept[0])).orders, 1);
 });
 
+test('lệnh export: ghi bản sao ra file để mang sang máy khác; không ghi đè, không đụng dữ liệu đang dùng', async () => {
+  const { cfg, dataDir } = setup({ orders: 4 });
+  await runBackup(cfg, { now: DAY0 });
+  const work = tempDir('cb-export-');
+  const cli = (args) =>
+    spawnSync(process.execPath, ['--no-warnings', path.join(here, '..', 'backup', 'cloud-backup.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, DATA_DIR: work, BACKUP_RCLONE_REMOTE: cfg.remote, BACKUP_PASSPHRASE: PASS, BACKUP_RCLONE_PATH: FAKE_RCLONE }
+    });
+
+  const out = path.join(work, 'ra', 'susu-drive.db');
+  const r = cli(['export', out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(countsOf(out), countsOf(path.join(dataDir, 'susu.db')));
+  assert.equal(fs.existsSync(path.join(work, 'susu.db')), false, 'không tạo dữ liệu đang dùng');
+  assert.equal(fs.existsSync(path.join(work, 'cloud-backup-restore')), false, 'dọn file tạm');
+
+  const again = cli(['export', out]);
+  assert.equal(again.status, 1);
+  assert.match(again.stderr, /không ghi đè/);
+
+  const [{ name }] = await listRemote(cfg);
+  const byName = cli(['export', name, path.join(work, 'b.db')]);
+  assert.equal(byName.status, 0, byName.stderr);
+  assert.equal(countsOf(path.join(work, 'b.db')).orders, 4);
+  const noOut = cli(['export', name]);
+  assert.equal(noOut.status, 1, 'chỉ ghi tên bản sao mà quên file ra thì báo cách dùng');
+});
+
 test('đến giờ sao lưu và trễ: tính theo lần thành công gần nhất', () => {
   const cfg = { everyMs: 24 * HOUR, alertMs: 36 * HOUR };
   const t = DAY0;

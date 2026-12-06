@@ -150,6 +150,7 @@ Trên Windows gõ `npm.cmd` thay cho `npm`.
 | `npm run backup:list` | Liệt kê các bản đang có trên Drive |
 | `npm run backup:test-restore` | Tải bản mới nhất về kiểm tra, không thay dữ liệu đang dùng |
 | `npm run backup:restore -- --yes` | Thay dữ liệu đang dùng bằng bản mới nhất (phải tắt server trước) |
+| `npm run backup:export -- <file>` | Tải bản mới nhất về, giải mã, ghi ra `<file>` để khôi phục sang máy khác (xem `docs/chuyen-may-chu.md`). Không đụng dữ liệu đang dùng. File ra không mã hoá: xoá sau khi dùng |
 
 Muốn dùng một bản cũ hơn, ghi tên file lấy từ `backup:list` vào sau lệnh, ví dụ `npm run backup:restore -- chotlive-20261115-030000.db.gz.enc --yes`.
 
