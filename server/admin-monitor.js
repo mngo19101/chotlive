@@ -24,6 +24,16 @@ const OVERVIEW_CACHE_MS = 15 * 1000;
 
 const liveNow = (userId) => liveManager.list(userId).filter((l) => l.state === 'connected');
 
+/** Mã vận đơn đang nằm trên đơn trong app (cả mã cũ của đơn đã tạo lại vận đơn). */
+function orderCodes(state) {
+  const codes = new Set();
+  for (const o of Array.isArray(state.orders) ? state.orders : []) {
+    if (o?.ship?.vtpCode) codes.add(String(o.ship.vtpCode));
+    if (o?.ship?.vtpOldCode) codes.add(String(o.ship.vtpOldCode));
+  }
+  return codes;
+}
+
 function buildRow(u, now, online) {
   const state = statesByUserId[u.id] || {};
   const stats = computeUserStats(state, now);
@@ -40,7 +50,7 @@ function buildRow(u, now, online) {
     commentsMonth,
     commentsPrev,
     closeRatePct: commentsMonth > 0 ? Math.round((stats.ordersMonth / commentsMonth) * 1000) / 10 : null,
-    waybills: sqlite.waybillStats(db, u.id, month.from, month.to),
+    waybills: sqlite.waybillStats(db, u.id, month.from, month.to, orderCodes(state)),
     liveNow: liveNow(u.id).map((l) => ({ username: l.username, startedAt: l.startedAt, viewers: l.viewers })),
     devices: devices.length,
     lastDevice: devices[0]
@@ -54,9 +64,12 @@ export function invalidateOverview() {
   cache = null;
 }
 
-/** Tổng quan mọi tài khoản. Tính lại tối đa 15 giây một lần: vài Admin mở cùng lúc không làm nặng máy chủ. */
-export function buildOverview(now = Date.now()) {
-  if (cache && now - cache.at < OVERVIEW_CACHE_MS) return cache.data;
+/**
+ * Tổng quan mọi tài khoản. Tính lại tối đa 15 giây một lần: vài Admin mở cùng lúc không làm nặng máy chủ.
+ * `fresh`: Admin bấm "Tải lại" thì tính lại ngay.
+ */
+export function buildOverview(now = Date.now(), { fresh = false } = {}) {
+  if (!fresh && cache && now - cache.at < OVERVIEW_CACHE_MS) return cache.data;
   const online = onlineTokenHashes();
   const rows = usersDb.users.map((u) => buildRow(u, now, online));
   const members = rows.filter((r) => r.role !== 'admin');
@@ -79,6 +92,7 @@ export function buildOverview(now = Date.now()) {
       waybillsMonth: sum((r) => r.waybills.total),
       waybillsReturned: sum((r) => r.waybills.returned),
       waybillsCancelled: sum((r) => r.waybills.cancelled),
+      waybillsOutside: sum((r) => r.waybills.outside),
       expiring: members.filter((r) => r.expiringSoon).length,
       expired: members.filter((r) => !r.locked && r.access.status === 'expired').length,
       trial: members.filter((r) => r.access.status === 'trial').length,
@@ -90,8 +104,11 @@ export function buildOverview(now = Date.now()) {
   return data;
 }
 
-/** Chi tiết một tài khoản: số liệu tháng, biểu đồ 30 ngày (đơn + bình luận), phiên live, thiết bị, đăng nhập. */
-export function buildUserDetail(userId, now = Date.now()) {
+/**
+ * Chi tiết một tài khoản: số liệu tháng, biểu đồ 30 ngày (đơn + bình luận), phiên live, thiết bị, đăng nhập.
+ * `viewerTokenHash`: phiên của Admin đang xem, để đánh dấu "máy đang dùng" (đăng xuất máy đó là tự đăng xuất mình).
+ */
+export function buildUserDetail(userId, now = Date.now(), viewerTokenHash = '') {
   const u = usersDb.users.find((x) => x.id === userId);
   if (!u) return null;
   const online = onlineTokenHashes();
@@ -107,7 +124,8 @@ export function buildUserDetail(userId, now = Date.now()) {
     ip: d.ip,
     createdAt: d.createdAt,
     lastSeenAt: d.lastSeenAt,
-    online: online.has(d.hash)
+    online: online.has(d.hash),
+    current: Boolean(viewerTokenHash) && d.hash === viewerTokenHash
   }));
   return {
     user: row,

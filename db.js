@@ -370,16 +370,27 @@ export function commentsPerDay(db, userId, from, to, offsetMs) {
   return new Map(rows.map((r) => [Number(r.d), Number(r.n)]));
 }
 
-/** Vận đơn tạo trong [from, to): tổng và số đơn hoàn. */
-export function waybillStats(db, userId, from, to) {
-  const r = db
-    .prepare(
-      `SELECT COUNT(*) AS total, SUM(CASE WHEN state = 'returned' THEN 1 ELSE 0 END) AS returned,
-              SUM(CASE WHEN state IN ('cancelled', 'needsCancel') THEN 1 ELSE 0 END) AS cancelled
-       FROM vtp_waybills WHERE user_id = ? AND created_at >= ? AND created_at < ?`
-    )
-    .get(userId, from, to);
-  return { total: Number(r.total) || 0, returned: Number(r.returned) || 0, cancelled: Number(r.cancelled) || 0 };
+/**
+ * Vận đơn ghi sổ trong [from, to). `total`, `returned`, `cancelled` chỉ tính mã gắn với đơn trong app (sổ ghi đơn,
+ * hoặc mã đang nằm trên một đơn trong `knownCodes`), để khớp số đơn có mã vận đơn shop thấy trong app.
+ * `outside`: mã Viettel Post báo về nhưng không thuộc đơn nào trong app (tạo thẳng trên Viettel Post...).
+ */
+export function waybillStats(db, userId, from, to, knownCodes = new Set()) {
+  const rows = db
+    .prepare('SELECT code, state, order_ids FROM vtp_waybills WHERE user_id = ? AND created_at >= ? AND created_at < ?')
+    .all(userId, from, to);
+  const out = { total: 0, returned: 0, cancelled: 0, outside: 0 };
+  for (const r of rows) {
+    const linked = (r.order_ids && r.order_ids !== '[]') || knownCodes.has(r.code);
+    if (!linked) {
+      out.outside++;
+      continue;
+    }
+    out.total++;
+    if (r.state === 'returned') out.returned++;
+    if (r.state === 'cancelled' || r.state === 'needsCancel') out.cancelled++;
+  }
+  return out;
 }
 
 export function loadStates(db) {

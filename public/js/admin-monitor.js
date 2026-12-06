@@ -66,6 +66,13 @@ function growthHtml(pct) {
   return pct > 0 ? `<span class="adm-up">▲ ${pct}%</span>` : `<span class="adm-down">▼ ${-pct}%</span>`;
 }
 const growth = (cur, prev) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null);
+// So tên theo tiếng Việt: "Đồ Si" đứng cạnh "Dép", không bị đẩy xuống sau chữ Z.
+const viCollator = new Intl.Collator('vi', { sensitivity: 'base', numeric: true });
+/** Tên thiết bị: phiên đăng nhập trước khi có ghi nhận thì không biết máy gì. */
+const deviceName = (label) => label || 'Máy chưa rõ';
+const lastSeenText = (ts) => (ts ? `dùng ${whenText(ts)}` : 'chưa ghi nhận lần dùng');
+const waybillSub = (w) =>
+  `${fmtN(w.returned)} hoàn · ${fmtN(w.cancelled)} huỷ${w.outside ? ` · ${fmtN(w.outside)} mã ngoài app` : ''}`;
 
 /* ---------- Gọi máy chủ ---------- */
 async function api(path, options) {
@@ -150,10 +157,10 @@ export function onAdminUsersChanged() {
 /* ============================================================
    Tổng quan
    ============================================================ */
-async function loadOverview({ quiet = false } = {}) {
+async function loadOverview({ quiet = false, fresh = false } = {}) {
   if (!overview && !quiet) $('#adm-table').innerHTML = '<p class="adm-empty">Đang tải số liệu…</p>';
   try {
-    overview = await api('/api/admin/overview');
+    overview = await api(`/api/admin/overview${fresh ? '?fresh=1' : ''}`);
     renderOverview();
   } catch (err) {
     if (!quiet) $('#adm-table').innerHTML = `<p class="adm-empty">Không tải được số liệu: ${esc(err.message)}</p>`;
@@ -179,7 +186,7 @@ const FILTERS = [
 ];
 
 const SORTS = {
-  name: (u) => String(u.username).toLowerCase(),
+  name: (u) => String(u.username),
   ends: (u) => (u.access.status === 'plan' || u.access.status === 'trial' ? u.access.endsAt : 0),
   orders: (u) => u.stats.ordersMonth,
   comments: (u) => u.commentsMonth,
@@ -199,6 +206,7 @@ function visibleRows() {
     .sort((a, b) => {
       const x = key(a);
       const y = key(b);
+      if (typeof x === 'string') return viCollator.compare(x, y) * sort.dir;
       return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
     });
 }
@@ -218,7 +226,7 @@ function renderOverview() {
     kpi(`Đơn chốt tháng ${m}`, fmtN(t.ordersMonth), `${growthHtml(growth(t.ordersMonth, t.ordersPrev))} so với cùng kỳ T${overview.prevMonthNumber}`, 'hl'),
     kpi(`Bình luận tháng ${m}`, fmtN(t.commentsMonth), rate),
     kpi(`Doanh thu tháng ${m}`, fmtMoney(t.revenueMonth), 'Tính như trang Doanh số: món nào vào ngày chốt món đó'),
-    kpi('Vận đơn VTP tháng này', fmtN(t.waybillsMonth), `${fmtN(t.waybillsReturned)} hoàn · ${fmtN(t.waybillsCancelled)} huỷ`),
+    kpi('Vận đơn VTP tháng này', fmtN(t.waybillsMonth), waybillSub({ returned: t.waybillsReturned, cancelled: t.waybillsCancelled, outside: t.waybillsOutside })),
     kpi('Sắp hết hạn', fmtN(t.expiring), `${fmtN(t.expired)} đã hết hạn chưa gia hạn`, t.expiring ? 'warn' : '')
   ].join('');
 
@@ -246,9 +254,10 @@ function liveCell(u) {
 }
 
 function deviceCell(u) {
-  if (u.onlineCount > 0) return `<span class="adm-online">● ${u.onlineCount} đang mở</span>${u.lastDevice ? `<div class="adm-sub">${esc(u.lastDevice.label)}</div>` : ''}`;
+  if (u.onlineCount > 0) return `<span class="adm-online">● ${u.onlineCount} đang mở</span>${u.lastDevice ? `<div class="adm-sub">${esc(deviceName(u.lastDevice.label))}</div>` : ''}`;
   if (!u.lastDevice) return '<span class="adm-muted">Chưa đăng nhập</span>';
-  return `${esc(u.lastDevice.label)}<div class="adm-sub">${whenText(u.lastDevice.lastSeenAt)}</div>`;
+  const more = u.devices > 1 ? ` · ${u.devices} máy` : '';
+  return `${esc(deviceName(u.lastDevice.label))}<div class="adm-sub">${u.lastDevice.lastSeenAt ? whenText(u.lastDevice.lastSeenAt) : 'chưa ghi nhận'}${more}</div>`;
 }
 
 function th(key, label, num = false) {
@@ -304,21 +313,21 @@ function exportExcel() {
   const statusText = (u) => (u.locked ? 'Đã khoá' : { plan: 'Có gói', trial: 'Dùng thử', expired: 'Hết hạn' }[u.access.status] || '');
   const data = [
     ['Tài khoản', 'Trạng thái', 'Hạn dùng đến', 'Còn (ngày)', `Đơn tháng ${overview.monthNumber}`, `Đơn cùng kỳ T${overview.prevMonthNumber}`,
-      'Bình luận tháng', 'Tỉ lệ đơn/bình luận (%)', 'Doanh thu tháng (đ)', 'Vận đơn VTP', 'Vận đơn hoàn', 'Đang live', 'Live gần nhất',
+      'Bình luận tháng', 'Tỉ lệ đơn/bình luận (%)', 'Doanh thu tháng (đ)', 'Vận đơn VTP', 'Vận đơn hoàn', 'Mã VTP ngoài app', 'Đang live', 'Live gần nhất',
       'Thiết bị đang đăng nhập', 'Ngày tạo'],
     ...rows.map((u) => {
       const active = u.access.status === 'plan' || u.access.status === 'trial';
       return [
         u.username, statusText(u), active ? fmtDate(u.access.endsAt) : '', active ? daysLeft(u.access.endsAt) : '',
         u.stats.ordersMonth, u.stats.ordersPrev, u.commentsMonth, u.closeRatePct ?? '', u.stats.revenueMonth,
-        u.waybills.total, u.waybills.returned, u.liveNow.length ? 'Có' : '',
+        u.waybills.total, u.waybills.returned, u.waybills.outside || 0, u.liveNow.length ? 'Có' : '',
         u.stats.lastLiveAt ? new Date(u.stats.lastLiveAt).toLocaleString('vi-VN') : '', u.devices, fmtDate(u.createdAt)
       ];
     })
   ];
   const d = new Date();
   downloadBytes(
-    buildXlsx(data, { sheetName: 'Tai khoan', colWidths: [22, 12, 13, 10, 11, 13, 14, 12, 16, 11, 11, 9, 18, 12, 12] }),
+    buildXlsx(data, { sheetName: 'Tai khoan', colWidths: [22, 12, 13, 10, 11, 13, 14, 12, 16, 11, 11, 14, 9, 18, 12, 12] }),
     `chotlive-tai-khoan-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.xlsx`
   );
 }
@@ -371,34 +380,37 @@ function chartSvg(daily) {
 
 function auditText(e, withTarget = true) {
   const who = `<b>${esc(e.adminName)}</b>`;
-  const to = withTarget && e.targetName ? ` <b>${esc(e.targetName)}</b>` : '';
+  // Trong trang chi tiết không ghi lại tên tài khoản: bỏ luôn chữ "cho", "của" đi kèm.
+  const name = withTarget && e.targetName ? `<b>${esc(e.targetName)}</b>` : '';
+  const of = (word) => (name ? ` ${word} ${name}` : '');
+  const obj = name ? ` ${name}` : ' tài khoản';
   const d = e.detail || {};
   const range = (a, b) => (a || b ? ` · ${a ? fmtDate(a) : 'hết hạn'} → ${fmtDate(b)}` : '');
   switch (e.action) {
     case 'days':
-      return `${who} ${d.days > 0 ? `cộng <b class="adm-up">+${d.days} ngày</b> cho` : `trừ <b class="adm-down">${d.days} ngày</b> của`}${to}${range(d.before, d.after)}`;
+      return `${who} ${d.days > 0 ? `cộng <b class="adm-up">+${d.days} ngày</b>${of('cho')}` : `trừ <b class="adm-down">${-d.days} ngày</b>${of('của')}`}${range(d.before, d.after)}`;
     case 'plan':
-      return `${who} cấp <b>gói ${d.months} tháng</b> cho${to} · đến ${fmtDate(d.after)}`;
+      return `${who} cấp <b>gói ${d.months} tháng</b>${of('cho')} · đến ${fmtDate(d.after)}`;
     case 'plan_revoke':
-      return `${who} thu hồi gói của${to}`;
+      return `${who} thu hồi gói${of('của')}`;
     case 'lock':
-      return `${who} khoá${to}`;
+      return `${who} khoá${obj}`;
     case 'unlock':
-      return `${who} mở khoá${to}`;
+      return `${who} mở khoá${obj}`;
     case 'password':
-      return `${who} đổi mật khẩu cho${to}`;
+      return `${who} đổi mật khẩu${of('cho')}`;
     case 'create':
-      return `${who} tạo tài khoản${to}${d.role === 'admin' ? ' (Admin)' : ''}`;
+      return `${who} tạo tài khoản${name ? ` ${name}` : ''}${d.role === 'admin' ? ' (Admin)' : ''}`;
     case 'delete':
-      return `${who} xoá tài khoản${to}`;
+      return `${who} xoá tài khoản${name ? ` ${name}` : ''}`;
     case 'notify':
-      return `${who} nhắn${to}: “${esc(d.text || '')}”`;
+      return `${who} nhắn${name ? ` ${name}` : ' khách'}: “${esc(d.text || '')}”`;
     case 'logout_device':
-      return `${who} đăng xuất một thiết bị của${to}${d.ip ? ` (IP ${esc(d.ip)})` : ''}`;
+      return `${who} đăng xuất một thiết bị${of('của')}${d.ip ? ` (IP ${esc(d.ip)})` : ''}`;
     case 'logout_all':
-      return `${who} đăng xuất${to} khỏi mọi thiết bị`;
+      return `${who} đăng xuất${obj} khỏi mọi thiết bị`;
     default:
-      return `${who} ${esc(e.action)}${to}`;
+      return `${who} ${esc(e.action)}${name ? ` ${name}` : ''}`;
   }
 }
 const AUDIT_ICON = { days: '±', plan: '★', plan_revoke: '☆', lock: '🔒', unlock: '🔓', password: '🔑', create: '+', delete: '×', notify: '💬', logout_device: '⏻', logout_all: '⏻' };
@@ -425,12 +437,12 @@ function renderDetail(d) {
   const devices = d.devices.length
     ? d.devices
         .map(
-          (x) => `<div class="adm-dev"><div><b>${esc(x.label)}</b>${x.online ? ' <span class="adm-online">● đang mở</span>' : ''}<div class="adm-sub">${x.ip ? `IP ${esc(x.ip)} · ` : ''}dùng ${whenText(x.lastSeenAt)} · đăng nhập ${fmtDate(x.createdAt)}</div></div><button type="button" class="btn-admin-act lock-btn" data-adm-dev="${esc(x.id)}" title="Đăng xuất thiết bị này">Đăng xuất</button></div>`
+          (x) => `<div class="adm-dev"><div><b>${esc(deviceName(x.label))}</b>${x.current ? ' <span class="adm-online">● máy bạn đang dùng</span>' : x.online ? ' <span class="adm-online">● đang mở</span>' : ''}<div class="adm-sub">${x.ip ? `IP ${esc(x.ip)} · ` : ''}${lastSeenText(x.lastSeenAt)} · đăng nhập ${fmtDate(x.createdAt)}</div></div>${x.current ? '' : `<button type="button" class="btn-admin-act lock-btn" data-adm-dev="${esc(x.id)}" title="Đăng xuất thiết bị này">Đăng xuất</button>`}</div>`
         )
         .join('')
     : '<p class="adm-empty">Không có thiết bị nào đang đăng nhập.</p>';
   const logins = d.logins.length
-    ? d.logins.slice(0, 10).map((x) => `<div class="adm-dev"><div><b>${esc(x.label || 'Thiết bị lạ')}</b><div class="adm-sub">IP ${esc(x.ip || '?')}</div></div><span class="adm-sub">${whenText(x.at)}</span></div>`).join('')
+    ? d.logins.slice(0, 10).map((x) => `<div class="adm-dev"><div><b>${esc(deviceName(x.label))}</b><div class="adm-sub">IP ${esc(x.ip || '?')}</div></div><span class="adm-sub">${whenText(x.at)}</span></div>`).join('')
     : '<p class="adm-empty">Chưa có lần đăng nhập nào được ghi.</p>';
   const audit = d.audit.length ? d.audit.map((e) => auditRow(e, false)).join('') : '<p class="adm-empty">Chưa có thao tác nào.</p>';
 
@@ -446,8 +458,8 @@ function renderDetail(d) {
       </div>
       <div class="adm-detail-actions">
         ${isMember ? `<button type="button" class="btn-orange-pill" data-adm-days="${esc(u.id)}">± Ngày dùng</button><button type="button" class="btn-outline-pill" data-admin-plan-id="${esc(u.id)}">Cấp gói</button>` : ''}
-        <button type="button" class="btn-outline-pill" data-adm-notify="${esc(u.id)}">Nhắn khách</button>
-        <button type="button" class="btn-outline-pill" data-adm-chat="${esc(u.id)}">Xem chat</button>
+        ${self ? '' : `<button type="button" class="btn-outline-pill" data-adm-notify="${esc(u.id)}">Nhắn khách</button>
+        <button type="button" class="btn-outline-pill" data-adm-chat="${esc(u.id)}">Xem chat</button>`}
         <button type="button" class="btn-outline-pill" data-admin-pass-id="${esc(u.id)}" data-admin-pass-name="${esc(u.username)}">Đổi mật khẩu</button>
         ${self ? '' : `<button type="button" class="btn-outline-pill" data-adm-logout-all="${esc(u.id)}">Đăng xuất mọi thiết bị</button>`}
         ${primary || self ? '' : `<button type="button" class="btn-admin-act ${u.locked ? 'unlock-btn' : 'lock-btn'}" data-admin-lock-id="${esc(u.id)}" data-admin-locked="${u.locked ? '1' : '0'}">${u.locked ? 'Mở khoá' : 'Khoá'}</button>`}
@@ -460,7 +472,7 @@ function renderDetail(d) {
       ${kpi('Tỉ lệ chốt', u.closeRatePct === null ? '—' : `${u.closeRatePct.toLocaleString('vi-VN')}%`, 'Đơn / bình luận trong tháng')}
       ${kpi(`Doanh thu tháng ${monthN}`, fmtMoney(s.revenueMonth), `${growthHtml(growth(s.revenueMonth, s.revenuePrev))} · TB ${s.ordersMonth ? fmtMoney(s.revenueMonth / s.ordersMonth) : '—'}/đơn`)}
       ${kpi('Live trong tháng', `${fmtN(s.sessionsMonth)} <small>phiên</small>`, `Tổng ${durationText(s.liveMsMonth)}`)}
-      ${kpi('Vận đơn VTP', fmtN(u.waybills.total), `${fmtN(u.waybills.returned)} hoàn · ${fmtN(u.waybills.cancelled)} huỷ`)}
+      ${kpi('Vận đơn VTP', fmtN(u.waybills.total), waybillSub(u.waybills))}
     </div>
 
     <div class="adm-detail-grid">
@@ -669,7 +681,7 @@ export function initAdminMonitor(context) {
       sort = sort.key === key ? { key, dir: -sort.dir } : { key, dir: key === 'name' ? 1 : -1 };
       return renderTable();
     }
-    if (e.target.closest('[data-adm-reload]')) return loadOverview();
+    if (e.target.closest('[data-adm-reload]')) return loadOverview({ fresh: true });
     const open = e.target.closest('[data-adm-open]');
     if (open) return openDetail(open.dataset.admOpen);
     const days = e.target.closest('[data-adm-days]');

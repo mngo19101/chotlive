@@ -192,9 +192,10 @@ export function listUserDevices(userId) {
       ip: info.ip || '',
       ua: info.ua || '',
       createdAt: info.createdAt,
-      lastSeenAt: info.lastSeenAt || info.createdAt
+      // Phiên đăng nhập trước khi có ghi nhận thì chưa biết lần dùng cuối: để trống, không lấy ngày đăng nhập thay vào.
+      lastSeenAt: info.lastSeenAt || null
     }))
-    .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    .sort((a, b) => (b.lastSeenAt || b.createdAt) - (a.lastSeenAt || a.createdAt));
 }
 
 /** Thu hồi đúng một thiết bị. Trả về chuỗi băm của token đã thu hồi, hoặc null nếu không thấy. */

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { accessOf, adjustedAccess, DAY_MS, MAX_ADJUST_DAYS, MAX_PLAN_TOTAL_MS, TRIAL_MS } from '../access.js';
+import * as sqlite from '../db.js';
 import {
   computeUserStats,
   dayIndex,
@@ -163,6 +164,30 @@ describe('số liệu tháng', () => {
   test('tăng trưởng', () => {
     assert.equal(growthPct(15, 10), 50);
     assert.equal(growthPct(5, 0), null);
+  });
+});
+
+describe('vận đơn trong tháng', () => {
+  test('chỉ đếm mã gắn với đơn trong app; mã Viettel Post báo về mà không thuộc đơn nào đếm riêng', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chotlive-waybill-'));
+    const db = sqlite.openDb(path.join(dir, 'susu.db'));
+    try {
+      const t = Date.UTC(2026, 11, 5);
+      sqlite.recordWaybill(db, 'u1', 'A1', { source: 'create', state: 'delivered', orderIds: ['o1'] }, t);
+      sqlite.recordWaybill(db, 'u1', 'A2', { source: 'webhook', state: 'returned', orderIds: ['o2'] }, t);
+      sqlite.recordWaybill(db, 'u1', 'A3', { source: 'create', state: 'cancelled', orderIds: ['o3'] }, t);
+      sqlite.recordWaybill(db, 'u1', 'B1', { source: 'webhook', state: 'delivered' }, t);
+      sqlite.recordWaybill(db, 'u1', 'B2', { source: 'webhook', state: 'unmatched' }, t);
+      // Sổ chưa ghi đơn, nhưng mã đang nằm trên một đơn trong app.
+      sqlite.recordWaybill(db, 'u1', 'C1', { source: 'webhook', state: 'created' }, t);
+      sqlite.recordWaybill(db, 'u1', 'OLD', { source: 'create', state: 'delivered', orderIds: ['o9'] }, t - 40 * DAY_MS);
+      sqlite.recordWaybill(db, 'u2', 'X1', { source: 'create', state: 'delivered', orderIds: ['x'] }, t);
+      const r = sqlite.waybillStats(db, 'u1', t - DAY_MS, t + DAY_MS, new Set(['C1']));
+      assert.deepEqual(r, { total: 4, returned: 1, cancelled: 1, outside: 2 });
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -392,13 +417,37 @@ describe('API giám sát', () => {
     assert.ok(next.body.entries.every((e) => e.id < all.body.entries.at(-1).id));
   });
 
+  test('máy Admin đang dùng: đánh dấu và không tự đăng xuất được', async () => {
+    const meId = (await get('/api/auth/me', admin)).body.user.id;
+    const other = await login('admin', ADMIN_PASSWORD, IPHONE_UA);
+    const detail = (await get(`/api/admin/users/${meId}/detail`, admin)).body;
+    const mine = detail.devices.filter((d) => d.current);
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].label, 'Windows · Chrome');
+    const r = await call('DELETE', `/api/admin/users/${meId}/devices/${mine[0].id}`, { token: admin });
+    assert.equal(r.status, 400);
+    assert.equal((await get('/api/auth/me', admin)).status, 200);
+    // Máy khác của chính mình thì đăng xuất được.
+    const phone = detail.devices.find((d) => !d.current && d.label === 'iPhone · Safari');
+    assert.equal((await call('DELETE', `/api/admin/users/${meId}/devices/${phone.id}`, { token: admin })).status, 200);
+    assert.equal((await get('/api/auth/me', other)).status, 401);
+  });
+
+  test('Tải lại (fresh) thấy ngay tài khoản vừa đăng ký, không chờ bộ nhớ đệm', async () => {
+    const before = (await get('/api/admin/overview', admin)).body.totals.accounts;
+    await register('shop.moi.dang.ky');
+    const fresh = await get('/api/admin/overview?fresh=1', admin);
+    assert.equal(fresh.body.totals.accounts, before + 1);
+    assert.equal(typeof fresh.body.totals.waybillsOutside, 'number');
+  });
+
   test('xoá tài khoản thì xoá cả lần đăng nhập, nhật ký vẫn giữ', async () => {
     const del = await call('DELETE', `/api/admin/users/${shop2.id}`, { token: admin });
     assert.equal(del.status, 200, JSON.stringify(del.body));
     assert.equal((await get(`/api/admin/users/${shop2.id}/detail`, admin)).status, 404);
     const log = await get(`/api/admin/audit?userId=${shop2.id}`, admin);
     assert.equal(log.body.entries[0].action, 'delete');
-    const overview = await get('/api/admin/overview', admin);
-    assert.equal(overview.body.totals.accounts, 1);
+    const overview = await get('/api/admin/overview?fresh=1', admin);
+    assert.ok(!overview.body.users.some((u) => u.id === shop2.id));
   });
 });

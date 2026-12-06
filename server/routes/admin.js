@@ -276,12 +276,12 @@ router.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
    GIÁM SÁT: tổng quan, chi tiết, cộng/trừ ngày, thiết bị, nhắn khách, nhật ký
    ============================================================ */
 
-router.get('/api/admin/overview', requireAdmin, (_req, res) => {
-  res.json({ ok: true, ...buildOverview() });
+router.get('/api/admin/overview', requireAdmin, (req, res) => {
+  res.json({ ok: true, ...buildOverview(Date.now(), { fresh: req.query.fresh === '1' }) });
 });
 
 router.get('/api/admin/users/:id/detail', requireAdmin, (req, res) => {
-  const detail = buildUserDetail(req.params.id);
+  const detail = buildUserDetail(req.params.id, Date.now(), req.token ? sqlite.hashSessionToken(req.token) : '');
   if (!detail) return res.status(404).json({ error: 'Không tìm thấy tài khoản này.' });
   res.json({ ok: true, ...detail });
 });
@@ -401,6 +401,9 @@ router.delete('/api/admin/users/:id/devices/:deviceId', requireAdmin, (req, res)
   const target = usersDb.users.find((u) => u.id === req.params.id);
   if (!target) return res.status(404).json({ error: 'Không tìm thấy tài khoản này.' });
   const device = listUserDevices(target.id).find((d) => d.id === req.params.deviceId);
+  if (device && req.token && device.hash === sqlite.hashSessionToken(req.token)) {
+    return res.status(400).json({ error: 'Đây là máy bạn đang dùng. Muốn thoát thì bấm Đăng xuất ở mục Tôi.' });
+  }
   const hash = revokeUserDevice(target.id, req.params.deviceId);
   if (!hash) return res.status(404).json({ error: 'Thiết bị này đã đăng xuất.' });
   kickTokenSockets(hash, {
