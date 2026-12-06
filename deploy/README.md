@@ -145,6 +145,10 @@ ssh -i KHOA ubuntu@IP "sudo bash /opt/chotlive/deploy/update.sh finish"
 
 Sau lệnh này, `rollback` về code chưa biết mã hoá bị chặn, vì code đó không đọc được token và mọi shop sẽ phải dán lại token Viettel Post. Vẫn muốn quay lại thì chạy `sudo FORCE_ROLLBACK=1 bash /opt/chotlive/deploy/update.sh rollback`.
 
+## Chuyển sang máy chủ khác
+
+Đóng toàn bộ code, dữ liệu, cấu hình và khoá thành một file rồi dựng lại trên máy mới: xem [docs/chuyen-may-chu.md](../docs/chuyen-may-chu.md) (`scripts/dong-goi-may-chu.ps1`, `deploy/dong-goi.sh`, `deploy/khoi-phuc.sh`).
+
 ## Sao lưu và khôi phục
 
 Bản sao nằm ở `/var/backups/chotlive`, tạo lúc 3 giờ sáng (giờ VPS), giữ 5 bản. **Các bản này vẫn nằm trên cùng VPS**, nên VPS hỏng là mất cả. Hãy bật sao lưu lên Google Drive theo [backup/README.md](../backup/README.md): mỗi ngày một bản đã mã hoá, có cảnh báo Telegram khi bị trễ.
