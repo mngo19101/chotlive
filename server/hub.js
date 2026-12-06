@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { snapCollections, diffCollections, snapScalars, diffScalars } from '../delta.js';
 import { MAX_GUEST_WS_PER_IP, MAX_GUEST_WS_TOTAL, MAX_UNAUTHENTICATED_WS_BYTES } from '../limits.js';
 import { accessOf, ipKey } from '../access.js';
+import { hashSessionToken } from '../db.js';
 import { toNativeSnapshot } from '../native-sync.js';
 import { MAX_WS_MESSAGE_BYTES, WS_LOGIN_TIMEOUT_MS } from './config.js';
 import { app, server } from './app.js';
@@ -106,6 +107,27 @@ export function kickUserSockets(userId, payload, exceptToken = null) {
       client.close(4001, 'session revoked');
     } catch {}
   });
+}
+
+/** Ngắt các kết nối đang dùng một token (Admin đăng xuất đúng một thiết bị). */
+export function kickTokenSockets(tokenHash, payload) {
+  const msg = JSON.stringify(payload);
+  wss.clients.forEach((client) => {
+    if (!client.token || hashSessionToken(client.token) !== tokenHash) return;
+    try {
+      if (client.readyState === 1) client.send(msg);
+      client.close(4001, 'session revoked');
+    } catch {}
+  });
+}
+
+/** Chuỗi băm token của các kết nối đang mở: thiết bị nào đang online. */
+export function onlineTokenHashes() {
+  const out = new Set();
+  wss.clients.forEach((c) => {
+    if (c.readyState === 1 && c.token) out.add(hashSessionToken(c.token));
+  });
+  return out;
 }
 
 export function countOnlineClientsForUser(userId) {

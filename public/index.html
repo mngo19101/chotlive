@@ -731,12 +731,52 @@
             <h1 class="header-title">Quản trị</h1>
           </div>
           <div class="segmented-control-pills">
-            <button type="button" class="segment-pill-btn active" data-admin-tab="users">Tài khoản · <span id="admin-tab-users-count">0</span></button>
+            <button type="button" class="segment-pill-btn active" data-admin-tab="overview">Tổng quan</button>
+            <button type="button" class="segment-pill-btn" data-admin-tab="users">Tài khoản · <span id="admin-tab-users-count">0</span></button>
+            <button type="button" class="segment-pill-btn" data-admin-tab="log">Nhật ký</button>
             <button type="button" class="segment-pill-btn" data-admin-tab="support">Hỗ trợ khách · <span id="admin-support-unread">0 tin mới</span></button>
           </div>
         </header>
 
-        <div id="admin-tab-users">
+        <!-- Tổng quan: số liệu toàn hệ thống và bảng giám sát từng tài khoản -->
+        <div id="admin-tab-overview" class="adm-stack">
+          <div class="adm-kpis" id="adm-kpis"></div>
+          <div class="adm-bulk" id="adm-bulk" hidden>
+            <b id="adm-bulk-count">Đã chọn 0 tài khoản</b>
+            <span class="adm-bulk-spacer"></span>
+            <button type="button" class="btn-outline-pill" id="adm-bulk-days">± Cộng/trừ ngày</button>
+            <button type="button" class="btn-outline-pill" id="adm-bulk-notify">Nhắn tin</button>
+            <button type="button" class="btn-ghost-pill" id="adm-bulk-clear">Bỏ chọn</button>
+          </div>
+          <div class="admin-accounts-panel">
+            <div class="admin-panel-header">
+              <div class="filter-chips-row" id="adm-chips"></div>
+              <div class="admin-panel-header-actions">
+                <div class="header-search-box admin-search-input-wrap">
+                  <svg class="ic search-icon-svg"><use href="#i-search"/></svg>
+                  <input type="search" id="adm-search" placeholder="Tìm tên tài khoản" aria-label="Tìm tài khoản" />
+                </div>
+                <button type="button" class="btn-outline-pill" id="adm-export">Xuất Excel</button>
+              </div>
+            </div>
+            <div class="adm-table-wrap" id="adm-table"></div>
+            <div class="adm-table-foot" id="adm-foot"></div>
+          </div>
+        </div>
+
+        <!-- Chi tiết một tài khoản -->
+        <div id="admin-tab-detail" class="adm-stack" hidden></div>
+
+        <!-- Nhật ký thao tác Admin -->
+        <div id="admin-tab-log" hidden>
+          <div class="admin-accounts-panel">
+            <div class="admin-panel-header"><h2 class="card-title">Nhật ký thao tác Admin</h2><div class="filter-chips-row" id="adm-audit-chips"></div></div>
+            <div id="adm-audit-list"></div>
+            <div class="adm-table-foot"><button type="button" class="btn-ghost-pill" id="adm-audit-more" hidden>Xem thêm</button></div>
+          </div>
+        </div>
+
+        <div id="admin-tab-users" hidden>
           <div class="admin-accounts-panel" id="admin-accounts-panel" style="display:none">
             <div class="admin-panel-header">
               <span class="admin-count-pill" id="admin-users-count-badge">0 tài khoản</span>
@@ -1134,6 +1174,55 @@
       <div class="modal-actions">
         <button type="button" class="btn-ghost-pill" data-close-dialog>Huỷ</button>
         <button type="button" class="btn-orange-pill" id="btn-submit-admin-create-user">Tạo tài khoản</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================== ADMIN: CỘNG / TRỪ NGÀY DÙNG ================== -->
+  <dialog class="app-modal-dialog bottom-sheet-dialog dialog-center" id="modal-admin-days">
+    <div class="modal-content-card">
+      <button class="btn-modal-close" data-close-dialog aria-label="Đóng">×</button>
+      <h2 class="modal-title-main">Điều chỉnh hạn dùng</h2>
+      <p class="modal-subtitle-text" id="adm-days-target"></p>
+      <div class="adm-days-now" id="adm-days-now"></div>
+      <div class="segmented-control-pills adm-days-mode">
+        <button type="button" class="segment-pill-btn active" data-days-mode="1">+ Gia hạn thêm</button>
+        <button type="button" class="segment-pill-btn" data-days-mode="-1">− Giảm bớt</button>
+      </div>
+      <div class="adm-stepper">
+        <button type="button" data-days-step="-1" aria-label="Bớt 1 ngày">−</button>
+        <label class="adm-stepper-val"><input type="number" id="adm-days-input" min="1" max="3650" value="7" inputmode="numeric" aria-label="Số ngày" /> ngày</label>
+        <button type="button" data-days-step="1" aria-label="Thêm 1 ngày">+</button>
+      </div>
+      <div class="filter-chips-row" id="adm-days-quick"></div>
+      <div class="form-field-group">
+        <label for="adm-days-reason">Lý do (lưu vào nhật ký) <span class="req">*</span></label>
+        <input type="text" class="form-field-input" id="adm-days-reason" maxlength="200" placeholder="VD: Tặng ngày vì lỗi máy in, khách chuyển khoản..." />
+      </div>
+      <label class="adm-check"><input type="checkbox" id="adm-days-notify" checked /> Nhắn cho khách biết hạn dùng mới (qua mục Trợ giúp)</label>
+      <div class="adm-days-preview" id="adm-days-preview"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost-pill" data-close-dialog>Huỷ</button>
+        <button type="button" class="btn-orange-pill" id="adm-days-submit">Lưu</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================== ADMIN: NHẮN KHÁCH ================== -->
+  <dialog class="app-modal-dialog bottom-sheet-dialog dialog-center" id="modal-admin-notify">
+    <div class="modal-content-card">
+      <button class="btn-modal-close" data-close-dialog aria-label="Đóng">×</button>
+      <h2 class="modal-title-main">Nhắn khách</h2>
+      <p class="modal-subtitle-text" id="adm-notify-target"></p>
+      <div class="filter-chips-row" id="adm-notify-templates"></div>
+      <div class="form-field-group">
+        <label for="adm-notify-text">Nội dung <span class="req">*</span></label>
+        <textarea class="form-field-input" id="adm-notify-text" rows="5" maxlength="2000"></textarea>
+        <p class="form-hint">Khách nhận trong mục Trợ giúp của app và trả lời lại được.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost-pill" data-close-dialog>Huỷ</button>
+        <button type="button" class="btn-orange-pill" id="adm-notify-submit">Gửi</button>
       </div>
     </div>
   </dialog>

@@ -99,6 +99,7 @@ import { startSession, saveComment } from './history.js';
 import { fakeLiveComment } from './demo.js';
 import { exportOrdersToCSV } from './export.js';
 import { computeSales } from './sales.js';
+import { initAdminMonitor, onAdminUsersChanged, openAdminDays, openAdminDetail, refreshAdminMonitor } from './admin-monitor.js';
 
 /* ============================================================
    Helper & DOM Utilities
@@ -338,6 +339,7 @@ function switchTab(tabName, broadcast = false) {
   if (tabName === 'admin') {
     loadAdminUsers();
     loadSupportList();
+    refreshAdminMonitor();
   }
 
   updateSidebarShopUI();
@@ -4403,14 +4405,6 @@ $('#btn-auth-server-config')?.addEventListener('click', () => {
   openSyncSetupModal();
 });
 
-$$('[data-admin-tab]').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    const tab = btn.dataset.adminTab;
-    $$('[data-admin-tab]').forEach((b) => b.classList.toggle('active', b === btn));
-    $('#admin-tab-users').hidden = tab !== 'users';
-    $('#admin-tab-support').hidden = tab !== 'support';
-  })
-);
 
 const timeLeft = (access) => remainingText(access.endsAt - Date.now());
 const accessDate = (ms) => new Date(ms).toLocaleDateString('vi-VN');
@@ -4926,9 +4920,11 @@ function renderAdminUsersTable() {
           </div>
 
           <div class="admin-user-actions-group">
+            <button type="button" class="btn-admin-act" data-adm-open="${esc(u.id)}">Chi tiết</button>
             ${
               u.role !== 'admin'
-                ? `<button type="button" class="btn-admin-act plan-btn" data-admin-plan-id="${esc(u.id)}">
+                ? `<button type="button" class="btn-admin-act" data-adm-days="${esc(u.id)}">± Ngày</button>
+                  <button type="button" class="btn-admin-act plan-btn" data-admin-plan-id="${esc(u.id)}">
                     Cấp gói
                   </button>`
                 : ''
@@ -4962,8 +4958,13 @@ $('#input-admin-search-user')?.addEventListener('input', (e) => {
   renderAdminUsersTable();
 });
 
-// Xử lý các nút Khoá / Mở khoá, Đổi pass, Xoá trên từng dòng tài khoản
-$('#admin-users-list')?.addEventListener('click', async (e) => {
+// Xử lý các nút Khoá / Mở khoá, Đổi pass, Cấp gói, Xoá trên từng dòng tài khoản (dùng chung cho trang chi tiết)
+async function onAdminUserAction(e) {
+  const daysBtn = e.target.closest('[data-adm-days]');
+  if (daysBtn) return openAdminDays(daysBtn.dataset.admDays);
+  const openBtn = e.target.closest('[data-adm-open]');
+  if (openBtn) return openAdminDetail(openBtn.dataset.admOpen);
+
   // 1. Nút Khoá / Mở khoá
   const lockBtn = e.target.closest('[data-admin-lock-id]');
   if (lockBtn) {
@@ -5051,7 +5052,8 @@ $('#admin-users-list')?.addEventListener('click', async (e) => {
       toast('Lỗi kết nối máy chủ', '⚠️');
     }
   }
-});
+}
+$('#admin-users-list')?.addEventListener('click', onAdminUserAction);
 
 // Xác nhận Đổi mật khẩu từ Modal Admin
 $('#btn-confirm-admin-reset-pass')?.addEventListener('click', async () => {
@@ -5123,6 +5125,20 @@ $('#btn-submit-admin-create-user')?.addEventListener('click', async () => {
 onAdminUsersSync((users) => {
   adminUsersList = users;
   renderAdminUsersTable();
+  onAdminUsersChanged();
+});
+
+initAdminMonitor({
+  apiFetch,
+  toast,
+  askConfirm,
+  esc,
+  fieldError,
+  openSupportThread: (userId) => openSupportThread(userId),
+  currentUserId: () => getCurrentUser()?.id || '',
+  findUser: (id) => adminUsersList.find((u) => u.id === id),
+  onUsersUpdated: () => loadAdminUsers(),
+  onUserAction: onAdminUserAction
 });
 
 // Khi bị Admin khoá tài khoản hoặc đổi mật khẩu từ xa -> văng ra khung Đăng nhập ngay lập tức

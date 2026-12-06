@@ -64,7 +64,9 @@ router.post('/api/auth/login', async (req, res) => {
   }
 
   user.lastLoginAt = Date.now();
-  const token = createSessionToken(user.id);
+  const device = { ip, ua: req.get('user-agent') || '' };
+  const token = createSessionToken(user.id, device);
+  sqlite.addLoginEvent(db, user.id, device);
   persistUsersDb();
   broadcastAdminUsersUpdate();
 
@@ -127,7 +129,9 @@ router.post('/api/auth/register', async (req, res) => {
   getStateForUser(newUser.id);
   persistAllStates(newUser.id);
 
-  const token = createSessionToken(newUser.id);
+  const device = { ip, ua: req.get('user-agent') || '' };
+  const token = createSessionToken(newUser.id, device);
+  sqlite.addLoginEvent(db, newUser.id, device);
   persistUsersDb();
   broadcastAdminUsersUpdate();
 

@@ -1,6 +1,7 @@
 /** Đọc body JSON và kiểm tra đăng nhập cho các route. */
 import express from 'express';
 import { SMALL_JSON_LIMIT, SYNC_JSON_LIMIT } from '../limits.js';
+import { ipKey } from '../access.js';
 import { getUserByToken } from './accounts.js';
 
 // Gói lớn chỉ nhận ở API đồng bộ và in LAN, và chỉ sau khi đã kiểm tra token (xem từng route).
@@ -19,7 +20,7 @@ export function extractToken(req) {
 
 export function requireAuth(req, res, next) {
   const token = extractToken(req);
-  const user = getUserByToken(token);
+  const user = getUserByToken(token, ipKey(req.ip));
   if (!user) {
     return res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', code: 'UNAUTHORIZED' });
   }

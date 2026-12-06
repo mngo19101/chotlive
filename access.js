@@ -61,6 +61,32 @@ export function extendedPlanEnd(currentEnd, months, now = Date.now(), trialEnd =
   return Math.min(from + months * PLAN_MONTH_DAYS * DAY_MS, now + MAX_PLAN_TOTAL_MS);
 }
 
+/** Một lần cộng hoặc trừ không quá 10 năm. */
+export const MAX_ADJUST_DAYS = 3650;
+
+export function validAdjustDays(days) {
+  return Number.isInteger(days) && days !== 0 && Math.abs(days) <= MAX_ADJUST_DAYS;
+}
+
+/**
+ * Cộng (days > 0) hoặc trừ (days < 0) ngày dùng của một tài khoản thường, tính trên mốc đang có hiệu lực:
+ * - đang có gói: dời ngày hết gói;
+ * - đang dùng thử: dời ngày hết dùng thử (vẫn là dùng thử);
+ * - đã hết hạn: cộng thì thành gói tính từ lúc này; trừ thì không còn gì để trừ (trả lỗi).
+ * Trừ quá số ngày còn lại thì tài khoản hết hạn ngay. Không đổi `user`; trả về mốc mới để nơi gọi ghi.
+ */
+export function adjustedAccess(user, days, now = Date.now()) {
+  const access = accessOf(user, now);
+  if (access.status === 'admin') return { error: 'Tài khoản Admin không cần hạn dùng.' };
+  if (!validAdjustDays(days)) return { error: `Số ngày phải là số nguyên khác 0, tối đa ${MAX_ADJUST_DAYS}.` };
+  const delta = days * DAY_MS;
+  const cap = (t) => Math.min(t, now + MAX_PLAN_TOTAL_MS);
+  if (access.status === 'plan') return { field: 'planEndsAt', before: access.endsAt, after: cap(access.endsAt + delta) };
+  if (access.status === 'trial') return { field: 'trialEndsAt', before: access.endsAt, after: cap(access.endsAt + delta) };
+  if (days < 0) return { error: 'Tài khoản đã hết hạn, không còn ngày để giảm.' };
+  return { field: 'planEndsAt', before: null, after: cap(now + delta) };
+}
+
 /** "::ffff:1.2.3.4" là IPv4; IPv6 thì lấy /64 vì một nhà mạng cấp nguyên dải đó cho một thuê bao. */
 export function ipKey(rawIp) {
   let ip = String(rawIp || '').trim().toLowerCase();

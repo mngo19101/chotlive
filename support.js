@@ -74,6 +74,20 @@ export function postMessage(db, { userId, sender, text, sessionId = '', now = Da
   return { message, session: sessionView({ ...session, last_at: now }, now) };
 }
 
+/**
+ * Admin chủ động nhắn khách (báo gia hạn, nhắc sắp hết hạn): vào phiên đang mở, không có thì mở phiên mới,
+ * để khách thấy ngay trong mục Trợ giúp và trả lời được.
+ */
+export function postAdminNotice(db, { userId, text, now = Date.now() }) {
+  const body = cleanText(text);
+  if (!body) return null;
+  const open = latestSession(db, userId, now);
+  if (open?.open) return postMessage(db, { userId, sender: 'admin', text: body, sessionId: open.id, now });
+  const id = `ss_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  db.prepare('INSERT INTO support_sessions (id, user_id, created_at, last_at) VALUES (?, ?, ?, ?)').run(id, userId, now, now);
+  return postMessage(db, { userId, sender: 'admin', text: body, sessionId: id, now });
+}
+
 /** Khách chủ động kết thúc phiên đang mở: coi như đã quá hạn để lần nhắn sau mở phiên mới. */
 export function endSession(db, userId, now = Date.now()) {
   const s = db.prepare('SELECT * FROM support_sessions WHERE user_id = ? ORDER BY last_at DESC LIMIT 1').get(userId);

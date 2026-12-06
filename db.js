@@ -53,9 +53,27 @@ export function openDb(file) {
       status_name TEXT, location TEXT, note TEXT, employee TEXT, phone TEXT, received_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, code, status, at)
     );
+    CREATE TABLE IF NOT EXISTS admin_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin_id TEXT NOT NULL, admin_name TEXT NOT NULL,
+      action TEXT NOT NULL, target_id TEXT, target_name TEXT, detail TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit (target_id, at);
+    CREATE TABLE IF NOT EXISTS login_events (
+      user_id TEXT NOT NULL, at INTEGER NOT NULL, ip TEXT NOT NULL, ua TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events (user_id, at);
   `);
+  addMissingColumns(db, 'session_tokens', { ip: "TEXT NOT NULL DEFAULT ''", ua: "TEXT NOT NULL DEFAULT ''", last_seen: 'INTEGER' });
   migratePlainTokens(db);
   return db;
+}
+
+/** Thêm cột cho bảng đã có từ bản cũ; dữ liệu cũ giữ nguyên, cột mới lấy giá trị mặc định. */
+function addMissingColumns(db, table, cols) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+  for (const [name, type] of Object.entries(cols)) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
 }
 
 /**
@@ -244,8 +262,8 @@ export function hasData(db) {
 export function loadUsers(db) {
   const users = db.prepare('SELECT data FROM users').all().map((r) => JSON.parse(r.data));
   const tokens = {};
-  for (const r of db.prepare('SELECT token_hash, user_id, created_at FROM session_tokens').all()) {
-    tokens[r.token_hash] = { userId: r.user_id, createdAt: r.created_at };
+  for (const r of db.prepare('SELECT token_hash, user_id, created_at, ip, ua, last_seen FROM session_tokens').all()) {
+    tokens[r.token_hash] = { userId: r.user_id, createdAt: r.created_at, ip: r.ip || '', ua: r.ua || '', lastSeenAt: r.last_seen || null };
   }
   return { users, tokens };
 }
@@ -256,11 +274,112 @@ export function saveUsers(db, usersDb) {
     const insUser = db.prepare('INSERT INTO users (id, data) VALUES (?, ?)');
     for (const u of usersDb.users) insUser.run(String(u.id), JSON.stringify(u));
     // Khoá của `usersDb.tokens` đã là sha256(token).
-    const insTok = db.prepare('INSERT INTO session_tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)');
+    const insTok = db.prepare('INSERT INTO session_tokens (token_hash, user_id, created_at, ip, ua, last_seen) VALUES (?, ?, ?, ?, ?, ?)');
     for (const [hash, info] of Object.entries(usersDb.tokens || {})) {
-      insTok.run(hash, String(info.userId), Number(info.createdAt) || 0);
+      insTok.run(
+        hash,
+        String(info.userId),
+        Number(info.createdAt) || 0,
+        String(info.ip || '').slice(0, 64),
+        String(info.ua || '').slice(0, 300),
+        Number(info.lastSeenAt) || null
+      );
     }
   });
+}
+
+/* ============================================================
+   Giám sát của Admin: nhật ký thao tác, lịch sử đăng nhập, cài đặt cảnh báo, số liệu theo tài khoản
+   ============================================================ */
+
+/** Ghi một thao tác của Admin. `detail` là đối tượng nhỏ (số ngày, lý do, hạn cũ/mới...). */
+export function addAudit(db, { at = Date.now(), adminId, adminName, action, targetId = null, targetName = null, detail = {} }) {
+  const r = db
+    .prepare('INSERT INTO admin_audit (at, admin_id, admin_name, action, target_id, target_name, detail) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(at, String(adminId), String(adminName || ''), String(action), targetId, targetName, JSON.stringify(detail || {}));
+  return Number(r.lastInsertRowid);
+}
+
+const auditRow = (r) => ({
+  id: Number(r.id),
+  at: r.at,
+  adminId: r.admin_id,
+  adminName: r.admin_name,
+  action: r.action,
+  targetId: r.target_id,
+  targetName: r.target_name,
+  detail: JSON.parse(r.detail || '{}')
+});
+
+/** Nhật ký mới nhất trước. `actions` lọc theo loại thao tác, `targetId` theo tài khoản, `before` để sang trang. */
+export function listAudit(db, { targetId = '', actions = [], before = 0, limit = 100 } = {}) {
+  const where = [];
+  const args = [];
+  if (targetId) {
+    where.push('target_id = ?');
+    args.push(targetId);
+  }
+  if (actions.length) {
+    where.push(`action IN (${actions.map(() => '?').join(', ')})`);
+    args.push(...actions);
+  }
+  if (before) {
+    where.push('id < ?');
+    args.push(before);
+  }
+  const sql = `SELECT * FROM admin_audit ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`;
+  return db.prepare(sql).all(...args, Math.max(1, Math.min(500, Number(limit) || 100))).map(auditRow);
+}
+
+/** Lịch sử đăng nhập giữ 90 ngày: đủ để thấy một tài khoản bị dùng chung. */
+const LOGIN_EVENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+export function addLoginEvent(db, userId, { ip = '', ua = '', at = Date.now() } = {}) {
+  db.prepare('INSERT INTO login_events (user_id, at, ip, ua) VALUES (?, ?, ?, ?)').run(
+    String(userId),
+    at,
+    String(ip).slice(0, 64),
+    String(ua).slice(0, 300)
+  );
+  db.prepare('DELETE FROM login_events WHERE at < ?').run(at - LOGIN_EVENT_RETENTION_MS);
+}
+
+export function listLoginEvents(db, userId, { since = 0, limit = 50 } = {}) {
+  return db
+    .prepare('SELECT at, ip, ua FROM login_events WHERE user_id = ? AND at >= ? ORDER BY at DESC LIMIT ?')
+    .all(String(userId), since, limit);
+}
+
+export function deleteUserMonitorData(db, userId) {
+  db.prepare('DELETE FROM login_events WHERE user_id = ?').run(String(userId));
+}
+
+/** Số bình luận của một tài khoản trong [from, to). Dùng chỉ mục (user_id, ts) nên không quét cả bảng. */
+export function countComments(db, userId, from, to) {
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM live_comments WHERE user_id = ? AND ts >= ? AND ts < ?').get(userId, from, to).n);
+}
+
+/** Bình luận theo ngày: `dayOf(ts)` do nơi gọi quyết định múi giờ. Trả về Map khoá ngày → số bình luận. */
+export function commentsPerDay(db, userId, from, to, offsetMs) {
+  const rows = db
+    .prepare(
+      `SELECT CAST((ts + ?) / 86400000 AS INTEGER) AS d, COUNT(*) AS n FROM live_comments
+       WHERE user_id = ? AND ts >= ? AND ts < ? GROUP BY d`
+    )
+    .all(offsetMs, userId, from, to);
+  return new Map(rows.map((r) => [Number(r.d), Number(r.n)]));
+}
+
+/** Vận đơn tạo trong [from, to): tổng và số đơn hoàn. */
+export function waybillStats(db, userId, from, to) {
+  const r = db
+    .prepare(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN state = 'returned' THEN 1 ELSE 0 END) AS returned,
+              SUM(CASE WHEN state IN ('cancelled', 'needsCancel') THEN 1 ELSE 0 END) AS cancelled
+       FROM vtp_waybills WHERE user_id = ? AND created_at >= ? AND created_at < ?`
+    )
+    .get(userId, from, to);
+  return { total: Number(r.total) || 0, returned: Number(r.returned) || 0, cancelled: Number(r.cancelled) || 0 };
 }
 
 export function loadStates(db) {

@@ -16,7 +16,7 @@ const router = express.Router();
 const supportPostLimiter = createLimiter({ max: 30, windowMs: 60 * 1000 });
 setInterval(() => supportPostLimiter.sweep(), 10 * 60 * 1000).unref();
 
-function pushSupportMessage(userId, result) {
+export function pushSupportMessage(userId, result) {
   const { message, session } = result;
   broadcastToUser(userId, {
     type: 'support_message',

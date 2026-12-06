@@ -162,15 +162,73 @@ function purgeExpiredTokens() {
 purgeExpiredTokens();
 startTrialForOldAccounts();
 
-export function createSessionToken(userId) {
+/** `meta`: IP (đã gộp theo ipKey) và User-Agent của thiết bị đăng nhập, để Admin xem được tài khoản đang mở ở đâu. */
+export function createSessionToken(userId, meta = {}) {
   purgeExpiredTokens();
   const token = crypto.randomBytes(28).toString('hex');
+  const now = Date.now();
   usersDb.tokens[sqlite.hashSessionToken(token)] = {
     userId,
-    createdAt: Date.now()
+    createdAt: now,
+    ip: String(meta.ip || '').slice(0, 64),
+    ua: String(meta.ua || '').slice(0, 300),
+    lastSeenAt: now
   };
   persistUsersDb();
   return token;
+}
+
+/** Mã thiết bị cho Admin: băm thêm một lần nữa để chuỗi băm của token không lộ ra trình duyệt. */
+export const deviceIdOf = (tokenHash) => crypto.createHash('sha256').update(`device|${tokenHash}`).digest('hex').slice(0, 16);
+
+/** Các thiết bị đang đăng nhập (token còn hạn) của một tài khoản, dùng gần nhất trước. */
+export function listUserDevices(userId) {
+  const now = Date.now();
+  return Object.entries(usersDb.tokens)
+    .filter(([, info]) => info.userId === userId && info.createdAt && now - info.createdAt <= TOKEN_TTL_MS)
+    .map(([hash, info]) => ({
+      hash,
+      id: deviceIdOf(hash),
+      ip: info.ip || '',
+      ua: info.ua || '',
+      createdAt: info.createdAt,
+      lastSeenAt: info.lastSeenAt || info.createdAt
+    }))
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+}
+
+/** Thu hồi đúng một thiết bị. Trả về chuỗi băm của token đã thu hồi, hoặc null nếu không thấy. */
+export function revokeUserDevice(userId, deviceId) {
+  const hit = listUserDevices(userId).find((d) => d.id === deviceId);
+  if (!hit) return null;
+  delete usersDb.tokens[hit.hash];
+  persistUsersDb();
+  return hit.hash;
+}
+
+/*
+ * Lần dùng gần nhất chỉ đổi trong bộ nhớ (mỗi yêu cầu đều chạm tới), ghi xuống đĩa vài phút một lần:
+ * ghi cả bảng người dùng sau mỗi yêu cầu thì quá nặng. Tắt máy mất vài phút "lần dùng cuối" cũng không sao.
+ */
+const TOUCH_EVERY_MS = 60 * 1000;
+let touchedSinceSave = false;
+setInterval(() => {
+  if (touchedSinceSave) {
+    touchedSinceSave = false;
+    persistUsersDb();
+  }
+}, 5 * 60 * 1000).unref();
+
+function touchSession(sess, ip) {
+  const now = Date.now();
+  if (ip && sess.ip !== ip) {
+    sess.ip = ip;
+    touchedSinceSave = true;
+  }
+  if (!sess.lastSeenAt || now - sess.lastSeenAt > TOUCH_EVERY_MS) {
+    sess.lastSeenAt = now;
+    touchedSinceSave = true;
+  }
 }
 
 export function revokeUserTokens(userId, exceptToken = null) {
@@ -183,7 +241,8 @@ export function revokeUserTokens(userId, exceptToken = null) {
   persistUsersDb();
 }
 
-export function getUserByToken(token) {
+/** `ip` (tuỳ chọn): IP của yêu cầu này, để Admin thấy thiết bị đang ở mạng nào. */
+export function getUserByToken(token, ip = '') {
   if (!token) return null;
   const clean = String(token).replace(/^Bearer\s+/i, '').trim();
   const key = sqlite.hashSessionToken(clean);
@@ -196,6 +255,7 @@ export function getUserByToken(token) {
   }
   const user = usersDb.users.find((u) => u.id === sess.userId);
   if (!user) return null;
+  touchSession(sess, ip);
   return user;
 }
 
