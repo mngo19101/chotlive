@@ -189,4 +189,17 @@ test('computeRangeSales: chọn khoảng ngày vắt qua 2 tháng (22/11 -> 07/1
   assert.equal(rowDec2.revenue, 150000);
   assert.equal(rowDec2.orders, 1);
   assert.equal(rowDec2.customers, 1);
+
+  // Xem lẻ 1 ngày (02/12): trả đúng danh sách đơn có món chốt ngày đó và so đúng kỳ chỉ định.
+  const single = computeRangeSales([spanOrder, dec5Order], {
+    startTs: new Date(2026, 11, 2, 10).getTime(),
+    endTs: new Date(2026, 11, 2, 10).getTime(),
+    compareStartTs: new Date(2026, 10, 29, 0).getTime(),
+    compareEndTs: new Date(2026, 10, 29, 0).getTime(),
+    now: dec8
+  });
+  assert.equal(single.matchedOrders.length, 1);
+  assert.equal(single.matchedOrders[0].id, 'o-span');
+  assert.equal(single.matchedOrders[0].amount, 150000);
+  assert.equal(single.prevRevenue, 400000);
 });

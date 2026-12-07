@@ -73,6 +73,7 @@ fun SalesMonthScreen(opened: LocalDate) {
     var month by remember { mutableStateOf(openedAt) }
     var wholeYear by remember { mutableStateOf(false) }
     var customRange by remember { mutableStateOf<DateFilter?>(null) }
+    var showAllDays by remember { mutableStateOf(false) }
     var pickedBar by remember { mutableStateOf<Int?>(null) }
 
     val customers = store.customers
@@ -91,7 +92,7 @@ fun SalesMonthScreen(opened: LocalDate) {
     val isCurrent = if (wholeYear) year == thisYear else month == thisMonth
     val rNow = customRange
     val canGoBack = when {
-        rNow != null -> rNow.startDay > minOf(store.firstSaleMonth ?: earliest, earliest)
+        rNow != null -> rNow.startDay > today.minusYears(5)
         wholeYear -> year > earliest.year
         else -> month > earliest
     }
@@ -116,11 +117,14 @@ fun SalesMonthScreen(opened: LocalDate) {
         if (cur != null) {
             val span = cur.spanDays
             val raw = cur.shifted(step)
-            customRange = if (step > 0 && raw.endDay > today) {
+            val nextRange = if (step > 0 && raw.endDay > today) {
                 val e = today
                 val s = e.minusDays((span - 1).toLong())
                 if (span == 1) DateFilter.single(e) else DateFilter(DateFilter.Preset.CUSTOM, s, e)
             } else raw
+            customRange = nextRange
+            month = maxOf(minOf(monthStart(nextRange.endDay), thisMonth), earliest)
+            showAllDays = false
             pickedBar = null
             return
         }
@@ -133,6 +137,7 @@ fun SalesMonthScreen(opened: LocalDate) {
         month = m
         wholeYear = false
         customRange = nilRange()
+        showAllDays = false
         pickedBar = null
     }
 
@@ -145,8 +150,9 @@ fun SalesMonthScreen(opened: LocalDate) {
         ui.present(dim = 0.9f) {
             DateFilterSheet(base, salesMode = true) { picked ->
                 customRange = picked
+                showAllDays = false
                 pickedBar = null
-                month = minOf(monthStart(picked.endDay), thisMonth)
+                month = maxOf(minOf(monthStart(picked.endDay), thisMonth), earliest)
             }
         }
     }
@@ -280,6 +286,7 @@ fun SalesMonthScreen(opened: LocalDate) {
                 item(key = "year") {
                     Chip("Cả năm $year", rNow == null && wholeYear) {
                         customRange = null
+                        showAllDays = false
                         wholeYear = true
                         pickedBar = null
                     }
@@ -393,7 +400,9 @@ fun SalesMonthScreen(opened: LocalDate) {
                 val dailyRows = remember(customers, rNow, today) {
                     store.salesDailyRows(rNow.startDay, rNow.endDay, today)
                 }
-                DailyBreakdownCard(dailyRows, thisYear) { day -> ui.push(Route.SalesDay(day)) }
+                DailyBreakdownCard(dailyRows, thisYear, showAllDays, onShowAll = { showAllDays = true }) { day ->
+                    ui.push(Route.SalesDay(day))
+                }
             }
 
             val emptyText = when {
@@ -435,14 +444,23 @@ private fun DatePickerChip(customLabel: String?, active: Boolean, onClick: () ->
 }
 
 @Composable
-private fun DailyBreakdownCard(rows: List<SalesDayRow>, thisYear: Int, onOpenDay: (LocalDate) -> Unit) {
+private fun DailyBreakdownCard(
+    rows: List<SalesDayRow>,
+    thisYear: Int,
+    showAll: Boolean,
+    onShowAll: () -> Unit,
+    onOpenDay: (LocalDate) -> Unit,
+) {
+    val limit = 31
+    val shown = if (showAll || rows.size <= limit) rows else rows.take(limit)
+    val hiddenCount = rows.size - shown.size
     val heading = if (rows.size > 10) "Chi tiết từng ngày (${rows.size} ngày)" else "Chi tiết từng ngày"
     Column(Modifier.fillMaxWidth().cardStyle(24f).padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 4.dp)) {
         Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { T(heading, 15f, BV.BOLD, shrink = true, minScale = 0.8f) }
             T("Chạm ngày để xem đơn", 12f, BV.SEMIBOLD, C.muted, maxLines = 1)
         }
-        rows.forEachIndexed { i, row ->
+        shown.forEachIndexed { i, row ->
             if (i > 0) HairLine()
             val hasOrders = row.orders > 0 || row.revenue > 0
             val y = row.day.year
@@ -465,6 +483,15 @@ private fun DailyBreakdownCard(rows: List<SalesDayRow>, thisYear: Int, onOpenDay
                 Box(Modifier.alpha(if (row.orders > 0) 1f else 0f)) {
                     Icon(IconName.CHEVRON_RIGHT, 13f, 2.3f, C.faint)
                 }
+            }
+        }
+        if (hiddenCount > 0) {
+            HairLine()
+            Box(
+                Modifier.fillMaxWidth().height(42.dp).plainTap(onClick = onShowAll),
+                contentAlignment = Alignment.Center,
+            ) {
+                T("Xem thêm $hiddenCount ngày cũ hơn", 13f, BV.BOLD, C.accent, maxLines = 1)
             }
         }
     }

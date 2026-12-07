@@ -5210,7 +5210,8 @@ const salesMonthState = {
   monthTs: 0, // ngày đầu tháng đang xem
   wholeYear: false,
   customFrom: null,
-  customTo: null
+  customTo: null,
+  showAllDays: false
 };
 
 function monthStartTs(ts = Date.now()) {
@@ -5258,6 +5259,7 @@ function applySalesCustomRange(fromTs, toTs) {
   salesMonthState.customFrom = Math.min(fromTs, toTs);
   salesMonthState.customTo = Math.max(fromTs, toTs);
   salesMonthState.wholeYear = false;
+  salesMonthState.showAllDays = false;
   salesMonthState.monthTs = Math.min(monthStartTs(salesMonthState.customTo), monthStartTs(dayStart()));
   renderSalesMonthModal();
   const dlg = $('#modal-sales-month');
@@ -5286,18 +5288,47 @@ function renderSalesMonthModal() {
 
   let startTs;
   let endTs;
+  let compareStartTs = null;
+  let compareEndTs = null;
+  let compareLabel = 'kỳ trước';
   if (isCustom) {
     startTs = salesMonthState.customFrom;
     endTs = salesMonthState.customTo ?? startTs;
   } else if (salesMonthState.wholeYear) {
     startTs = new Date(mYear, 0, 1).getTime();
     endTs = mYear === thisYear ? today : new Date(mYear, 11, 31).getTime();
+    compareStartTs = new Date(mYear - 1, 0, 1).getTime();
+    compareEndTs =
+      mYear === thisYear
+        ? new Date(mYear - 1, new Date(today).getMonth(), new Date(today).getDate()).getTime()
+        : new Date(mYear - 1, 11, 31).getTime();
+    compareLabel = mYear === thisYear ? `cùng kỳ ${mYear - 1}` : `năm ${mYear - 1}`;
   } else {
     startTs = salesMonthState.monthTs;
     endTs = salesMonthState.monthTs === thisMonth ? today : monthEndDayTs(salesMonthState.monthTs);
+    const prevMonthStart = new Date(mYear, mDate.getMonth() - 1, 1).getTime();
+    const prevMonthNo = new Date(prevMonthStart).getMonth() + 1;
+    compareStartTs = prevMonthStart;
+    if (salesMonthState.monthTs === thisMonth) {
+      const prevDays = new Date(mYear, mDate.getMonth(), 0).getDate();
+      const n = Math.min(new Date(today).getDate(), prevDays);
+      compareEndTs = new Date(new Date(prevMonthStart).getFullYear(), new Date(prevMonthStart).getMonth(), n).getTime();
+      compareLabel = n <= 1 ? `1/${prevMonthNo}` : `1–${n}/${prevMonthNo}`;
+    } else {
+      compareEndTs = monthEndDayTs(prevMonthStart);
+      compareLabel = `tháng ${prevMonthNo}`;
+    }
   }
 
-  const summary = computeRangeSales(state.orders, { startTs, endTs, now: today });
+  const summary = computeRangeSales(state.orders, { startTs, endTs, compareStartTs, compareEndTs, now: today });
+  if (isCustom) {
+    const prevLo = addDays(summary.startTs, -summary.spanDays);
+    const prevHi = addDays(summary.startTs, -1);
+    compareLabel =
+      summary.spanDays === 1
+        ? `ngày ${shortDayText(prevLo)}`
+        : `${summary.spanDays} ngày trước (${shortDayText(prevLo)} – ${shortDayText(prevHi)})`;
+  }
 
   // Tiêu đề & nút lùi / tiến
   let titleText = '';
@@ -5314,8 +5345,9 @@ function renderSalesMonthModal() {
     } else {
       titleText = `${shortDayText(startTs, true)} – ${shortDayText(endTs, true)}`;
     }
+    const fiveYearsAgo = new Date(thisYear - 5, 0, 1).getTime();
     subText = `${summary.spanDays} ngày đã chọn · chạm để đổi ngày`;
-    canBack = startTs > earliestMonth;
+    canBack = startTs > fiveYearsAgo;
     canNext = endTs < today;
   } else if (salesMonthState.wholeYear) {
     titleText = `Năm ${mYear}`;
@@ -5373,9 +5405,10 @@ function renderSalesMonthModal() {
   $('#sales-range-hero-amount').innerHTML = formatVNDHtml(summary.revenue);
   if (summary.growthPct !== null) {
     const up = summary.growthPct >= 0;
-    $('#sales-range-hero-growth').innerHTML = `<span class="hero-growth-pill"><span style="color:${up ? '#4ADE9C' : '#FF7B7B'}">${up ? '+' : ''}${summary.growthPct}%</span></span><span class="hero-growth-compare">so với kỳ trước</span>`;
+    $('#sales-range-hero-growth').innerHTML = `<span class="hero-growth-pill"><span style="color:${up ? '#4ADE9C' : '#FF7B7B'}">${up ? '+' : ''}${summary.growthPct}%</span></span><span class="hero-growth-compare">so với ${esc(compareLabel)}</span>`;
   } else {
-    $('#sales-range-hero-growth').innerHTML = '<span class="hero-growth-compare">Kỳ trước chưa có doanh thu</span>';
+    const cap = compareLabel.charAt(0).toUpperCase() + compareLabel.slice(1);
+    $('#sales-range-hero-growth').innerHTML = `<span class="hero-growth-compare">${esc(cap)} chưa có doanh thu</span>`;
   }
 
   // 3 ô chỉ số
@@ -5384,26 +5417,53 @@ function renderSalesMonthModal() {
   $('#sales-range-new').textContent = summary.newCustomers > 0 ? `${summary.newCustomers} mới` : '';
   $('#sales-range-avg').textContent = summary.daysSold > 0 ? shortMoney(summary.avgPerSoldDay) : '0';
 
-  // Bảng Chi tiết từng ngày khi đang chọn ngày / khoảng ngày
+  // Bảng Chi tiết từng ngày (hoặc danh sách đơn khi đang xem lẻ 1 ngày)
   const dailyCard = $('#sales-daily-card');
   if (isCustom) {
     dailyCard.hidden = false;
-    $('#sales-daily-heading').textContent =
-      summary.dailyRows.length > 10 ? `Chi tiết từng ngày (${summary.dailyRows.length} ngày)` : 'Chi tiết từng ngày';
-    $('#sales-daily-list').innerHTML = summary.dailyRows
-      .map((r) => {
-        const has = r.orders > 0 || r.revenue > 0;
-        const y = new Date(r.dayTs).getFullYear();
-        const dText = `${r.weekday}, ${padDayText(r.dayTs, y !== thisYear)}`;
-        const meta = has ? `${r.orders} đơn · ${r.customers} khách` : 'Không có đơn';
-        return `<button type="button" class="sales-day-row ${has ? '' : 'empty'}" data-sales-open-day="${r.dayTs}" ${has ? '' : 'disabled'}>
-          <span class="sales-day-dot"></span>
-          <span class="sales-day-label">${esc(dText)}</span>
-          <span class="sales-day-meta">${esc(meta)}</span>
-          <span class="sales-day-amt">${esc(formatVND(r.revenue))}</span>
-        </button>`;
-      })
-      .join('');
+    if (startTs === endTs) {
+      $('#sales-daily-heading').textContent = `Đơn chốt ngày ${customLabel}`;
+      $('#sales-daily-list').innerHTML =
+        summary.matchedOrders.length === 0
+          ? '<div class="empty-box" style="padding:12px 0">Ngày này chưa có đơn nào.</div>'
+          : summary.matchedOrders
+              .map(
+                (o) => `<button type="button" class="sales-day-row" data-sales-open-order="${esc(o.id)}">
+                <span class="sales-day-dot"></span>
+                <span class="sales-day-meta" style="color:var(--ink);font-weight:700">${esc(o.name)}</span>
+                <span class="sales-day-amt">${esc(formatVND(o.amount))}</span>
+              </button>`
+              )
+              .join('');
+    } else {
+      const limit = 31;
+      const shownRows =
+        salesMonthState.showAllDays || summary.dailyRows.length <= limit
+          ? summary.dailyRows
+          : summary.dailyRows.slice(0, limit);
+      const hiddenCount = summary.dailyRows.length - shownRows.length;
+      $('#sales-daily-heading').textContent =
+        summary.dailyRows.length > 10 ? `Chi tiết từng ngày (${summary.dailyRows.length} ngày)` : 'Chi tiết từng ngày';
+      const rowsHtml = shownRows
+        .map((r) => {
+          const has = r.orders > 0 || r.revenue > 0;
+          const y = new Date(r.dayTs).getFullYear();
+          const dText = `${r.weekday}, ${padDayText(r.dayTs, y !== thisYear)}`;
+          const meta = has ? `${r.orders} đơn · ${r.customers} khách` : 'Không có đơn';
+          return `<button type="button" class="sales-day-row ${has ? '' : 'empty'}" data-sales-open-day="${r.dayTs}" ${has ? '' : 'disabled'}>
+            <span class="sales-day-dot"></span>
+            <span class="sales-day-label">${esc(dText)}</span>
+            <span class="sales-day-meta">${esc(meta)}</span>
+            <span class="sales-day-amt">${esc(formatVND(r.revenue))}</span>
+          </button>`;
+        })
+        .join('');
+      const moreHtml =
+        hiddenCount > 0
+          ? `<button type="button" class="sales-day-row" data-sales-more-days="1" style="justify-content:center;color:var(--accent);font-weight:800">Xem thêm ${hiddenCount} ngày cũ hơn</button>`
+          : '';
+      $('#sales-daily-list').innerHTML = rowsHtml + moreHtml;
+    }
   } else {
     dailyCard.hidden = true;
   }
@@ -5432,6 +5492,7 @@ function openSalesMonthModal() {
   salesMonthState.wholeYear = false;
   salesMonthState.customFrom = null;
   salesMonthState.customTo = null;
+  salesMonthState.showAllDays = false;
   renderSalesMonthModal();
   $('#modal-sales-month')?.showModal();
 }
@@ -5453,6 +5514,8 @@ $('#btn-sales-period-prev')?.addEventListener('click', () => {
     for (let cur = lo; cur <= hi; cur = addDays(cur, 1)) span += 1;
     salesMonthState.customFrom = addDays(lo, -span);
     salesMonthState.customTo = addDays(hi, -span);
+    salesMonthState.showAllDays = false;
+    salesMonthState.monthTs = Math.min(monthStartTs(salesMonthState.customTo), monthStartTs(dayStart()));
   } else {
     const d = new Date(salesMonthState.monthTs);
     if (salesMonthState.wholeYear) d.setFullYear(d.getFullYear() - 1);
@@ -5477,6 +5540,8 @@ $('#btn-sales-period-next')?.addEventListener('click', () => {
     }
     salesMonthState.customFrom = nextLo;
     salesMonthState.customTo = nextHi;
+    salesMonthState.showAllDays = false;
+    salesMonthState.monthTs = Math.min(monthStartTs(nextHi), monthStartTs(today));
   } else {
     const d = new Date(salesMonthState.monthTs);
     if (salesMonthState.wholeYear) d.setFullYear(d.getFullYear() + 1);
@@ -5507,12 +5572,25 @@ $('#sales-month-chips')?.addEventListener('click', (e) => {
 });
 
 $('#sales-daily-list')?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-sales-more-days]')) {
+    salesMonthState.showAllDays = true;
+    renderSalesMonthModal();
+    return;
+  }
+  const orderBtn = e.target.closest('[data-sales-open-order]');
+  if (orderBtn) {
+    const oid = orderBtn.dataset.salesOpenOrder;
+    $('#modal-sales-month')?.close();
+    if (oid) {
+      switchTab('orders');
+      openOrderDetailView(oid);
+    }
+    return;
+  }
   const row = e.target.closest('[data-sales-open-day]');
   if (!row || row.disabled) return;
   const ts = Number(row.dataset.salesOpenDay);
-  $('#modal-sales-month')?.close();
-  switchTab('orders');
-  setOrderRange(ts, ts);
+  applySalesCustomRange(ts, ts);
 });
 
 /** Số tiền viết gọn để ghi trên đầu cột biểu đồ: 4,9tr, 850k. */
@@ -5860,6 +5938,7 @@ $$('[data-close-dialog]').forEach((btn) => {
 function refreshAllViewsFromRemote(action = '') {
   updateSidebarShopUI();
   renderSalesView();
+  if ($('#modal-sales-month')?.open) renderSalesMonthModal();
   renderLiveView();
   renderCustomersView();
   renderOrdersView();

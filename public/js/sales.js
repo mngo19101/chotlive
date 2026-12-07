@@ -142,7 +142,7 @@ export function computeSales(orders = [], { now = Date.now(), sessions = [] } = 
  * Tính doanh thu chi tiết cho một khoảng ngày bất kỳ [startDay, endDay] (tính cả hai đầu, giờ thiết bị),
  * dùng cho hộp thoại "Doanh thu theo tháng & từng ngày" khi bấm vào thẻ Doanh thu tháng trên Web.
  */
-export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now() } = {}) {
+export function computeRangeSales(orders = [], { startTs, endTs, compareStartTs = null, compareEndTs = null, now = Date.now() } = {}) {
   const today = startOfDay(now);
   const rawStart = startOfDay(Number(startTs) || today);
   const rawEnd = startOfDay(Number(endTs) || rawStart);
@@ -168,13 +168,15 @@ export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now(
   let prevRevenue = 0;
   let spanDays = 0;
   for (let cur = lo; cur <= hi; cur = addDays(cur, 1)) spanDays += 1;
-  const prevLo = addDays(lo, -spanDays);
+  const prevLo = compareStartTs !== null ? startOfDay(Number(compareStartTs)) : addDays(lo, -spanDays);
+  const prevAfterHi = compareEndTs !== null ? addDays(startOfDay(Number(compareEndTs)), 1) : lo;
 
   const dayRev = new Map();
   const dayOrders = new Map();
   const dayGuests = new Map();
   const topMap = new Map();
   const rangeGuests = new Set();
+  const matchedOrders = [];
   let orderCount = 0;
 
   for (let idx = 0; idx < perOrder.length; idx += 1) {
@@ -183,12 +185,14 @@ export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now(
     const oid = String(order.id || idx);
     let inRangeOrder = false;
     let orderRangeAmt = 0;
+    let latestEventTs = 0;
 
     for (const e of events) {
-      if (e.ts >= prevLo && e.ts < lo) prevRevenue += e.amount;
+      if (e.ts >= prevLo && e.ts < prevAfterHi) prevRevenue += e.amount;
       if (e.ts >= lo && e.ts < afterHi) {
         revenue += e.amount;
         orderRangeAmt += e.amount;
+        if (e.ts > latestEventTs) latestEventTs = e.ts;
         inRangeOrder = true;
         const d = startOfDay(e.ts);
         dayRev.set(d, (dayRev.get(d) || 0) + e.amount);
@@ -204,10 +208,18 @@ export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now(
 
     if (inRangeOrder) {
       orderCount += 1;
+      const displayName = String(order.receiver || order.nickname || order.uniqueId || 'Khách').trim() || 'Khách';
+      matchedOrders.push({
+        id: String(order.id || ''),
+        name: displayName,
+        amount: orderRangeAmt,
+        latestTs: latestEventTs,
+        status: String(order.status || 'new')
+      });
       const tKey = key || `order:${oid}`;
       const curTop = topMap.get(tKey) || {
         key: tKey,
-        name: String(order.receiver || order.nickname || order.uniqueId || 'Khách').trim() || 'Khách',
+        name: displayName,
         uniqueId: String(order.uniqueId || '').trim(),
         total: 0,
         orders: 0
@@ -242,6 +254,8 @@ export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now(
   }).length;
   const top = [...topMap.values()].sort((a, b) => b.total - a.total);
 
+  matchedOrders.sort((a, b) => b.latestTs - a.latestTs);
+
   return {
     startTs: lo,
     endTs: hi,
@@ -255,6 +269,7 @@ export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now(
     daysSold,
     avgPerSoldDay: daysSold > 0 ? Math.round(revenue / daysSold) : 0,
     dailyRows,
+    matchedOrders,
     top,
     firstSaleMonthTs: earliestTs !== null ? new Date(new Date(earliestTs).getFullYear(), new Date(earliestTs).getMonth(), 1).getTime() : null
   };

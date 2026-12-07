@@ -631,9 +631,10 @@ struct BarChart: View {
                 gridLine(y: plotTopInset + plot / 2, width: geo.size.width)
                 Rectangle().fill(Theme.line).frame(height: 1).offset(y: baseline)
 
+                let clampedSel = min(selected ?? data.count - 1, max(data.count - 1, 0))
                 ForEach(Array(data.enumerated()), id: \.offset) { index, item in
                     let isToday = index == data.count - 1
-                    let isSelected = index == (selected ?? data.count - 1)
+                    let isSelected = index == clampedSel
                     let height = max(CGFloat(item.1) / CGFloat(maxValue) * plot * 0.95, 3)
                     let centerX = barInset + column * (CGFloat(index) + 0.5)
 

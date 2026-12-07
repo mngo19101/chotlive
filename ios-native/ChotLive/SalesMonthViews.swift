@@ -11,6 +11,8 @@ struct SalesMonthView: View {
     @State private var wholeYear = false
     /// Khoảng ngày người dùng tự chọn từ nút "Chọn ngày"; nil là đang xem theo tháng hoặc cả năm.
     @State private var customRange: DateFilter?
+    /// Mở rộng toàn bộ bảng Chi tiết từng ngày khi khoảng chọn dài hơn 31 ngày.
+    @State private var showAllDays = false
     /// Cột đang chạm; nil là cột cuối.
     @State private var pickedBar: Int?
     /// Tháng mở trang: luôn lùi được tới đây kể cả khi tháng đó chưa bán gì.
@@ -41,8 +43,8 @@ struct SalesMonthView: View {
 
     private var canStepBack: Bool {
         if let r = customRange {
-            let floorDay = store.firstSaleMonth ?? earliest
-            return cal.startOfDay(for: r.startDay) > min(floorDay, earliest)
+            let floorDay = cal.date(byAdding: .year, value: -5, to: todayStart) ?? earliest
+            return cal.startOfDay(for: r.startDay) > floorDay
         }
         return wholeYear ? year > cal.component(.year, from: earliest) : month > earliest
     }
@@ -86,7 +88,7 @@ struct SalesMonthView: View {
                     chips
                     hero(summary)
                     stats(summary)
-                    if customRange?.isSingleDay != true {
+                    if customRange?.isSingleDay != true && !bars.isEmpty {
                         chartCard(bars)
                     }
                     if let r = customRange {
@@ -198,13 +200,17 @@ struct SalesMonthView: View {
         if let r = customRange {
             let span = r.spanDays
             let raw = r.shifted(step)
+            let nextRange: DateFilter
             if step > 0 && cal.startOfDay(for: raw.endDay) > todayStart {
                 let e = todayStart
                 let s = cal.date(byAdding: .day, value: -(span - 1), to: e) ?? e
-                customRange = span == 1 ? DateFilter.single(e) : DateFilter(preset: .custom, startDay: s, endDay: e)
+                nextRange = span == 1 ? DateFilter.single(e) : DateFilter(preset: .custom, startDay: s, endDay: e)
             } else {
-                customRange = raw
+                nextRange = raw
             }
+            customRange = nextRange
+            month = max(min(monthStart(nextRange.endDay), thisMonth), earliest)
+            showAllDays = false
             pickedBar = nil
             return
         }
@@ -217,6 +223,7 @@ struct SalesMonthView: View {
         month = m
         wholeYear = false
         customRange = nil
+        showAllDays = false
         pickedBar = nil
     }
 
@@ -234,9 +241,10 @@ struct SalesMonthView: View {
         ui.present(dim: 0.9) {
             DateFilterSheet(filter: base, salesMode: true) { picked in
                 customRange = picked
+                showAllDays = false
                 pickedBar = nil
                 // Cập nhật tháng nền theo ngày cuối để chip "Cả năm" giữ đúng năm đang xem.
-                month = min(monthStart(picked.endDay), thisMonth)
+                month = max(min(monthStart(picked.endDay), thisMonth), earliest)
             }
         }
     }
@@ -270,6 +278,7 @@ struct SalesMonthView: View {
                     }
                     Chip(title: "Cả năm \(String(year))", selected: customRange == nil && wholeYear) {
                         customRange = nil
+                        showAllDays = false
                         wholeYear = true
                         pickedBar = nil
                     }
@@ -278,7 +287,13 @@ struct SalesMonthView: View {
                         .id("custom")
                 }
             }
-            .onAppear { proxy.scrollTo(month, anchor: .center) }
+            .onAppear {
+                if customRange != nil {
+                    proxy.scrollTo("custom", anchor: .trailing)
+                } else {
+                    proxy.scrollTo(month, anchor: .center)
+                }
+            }
             .onChange(of: month) { m in
                 if customRange == nil {
                     withAnimation { proxy.scrollTo(m, anchor: .center) }
@@ -503,6 +518,9 @@ struct SalesMonthView: View {
 
     private func dailyCard(_ r: DateFilter) -> some View {
         let rows = store.salesDailyRows(from: r.startDay, through: r.endDay)
+        let limit = 31
+        let shown = showAllDays || rows.count <= limit ? rows : Array(rows.prefix(limit))
+        let hiddenCount = rows.count - shown.count
         let heading = rows.count > 10 ? "Chi tiết từng ngày (\(rows.count) ngày)" : "Chi tiết từng ngày"
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -512,9 +530,20 @@ struct SalesMonthView: View {
             }
             .padding(.bottom, 6)
 
-            ForEach(Array(rows.enumerated()), id: \.element.day) { i, row in
+            ForEach(Array(shown.enumerated()), id: \.element.day) { i, row in
                 if i > 0 { HairLine() }
                 dayRowView(row)
+            }
+
+            if hiddenCount > 0 {
+                HairLine()
+                Button { showAllDays = true } label: {
+                    T("Xem thêm \(hiddenCount) ngày cũ hơn", 13, .bold, Theme.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 14)
