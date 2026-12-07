@@ -295,7 +295,7 @@ enum class CustomerLabel(val raw: String, val text: String) {
 /** Ngày đầu tháng của `d`. */
 fun monthStart(d: LocalDate): LocalDate = d.withDayOfMonth(1)
 
-/** Số liệu doanh thu của một tháng hoặc một năm (trang Doanh thu theo tháng). */
+/** Số liệu doanh thu của một tháng, một năm hoặc một khoảng ngày (trang Doanh thu theo tháng). */
 data class SalesSummary(
     val revenue: Int = 0,
     val orders: Int = 0,
@@ -308,6 +308,22 @@ data class SalesSummary(
 ) {
     data class TopCustomer(val customer: Customer, val total: Int, val orders: Int)
 }
+
+/** Dòng doanh thu của một ngày trong bảng "Chi tiết từng ngày". */
+data class SalesDayRow(
+    val day: LocalDate,
+    val revenue: Int,
+    val orders: Int,
+    val customers: Int,
+)
+
+/** Một đơn có món chốt trong ngày đang xem (trang Đơn theo ngày mở từ bảng Chi tiết từng ngày). */
+data class SalesDayOrder(
+    val order: Order,
+    val dayAmount: Int,
+    val dayItems: Int,
+    val latestOnDay: Long,
+)
 
 /**
  * Một lần xoá trong Thùng rác: khách lúc xoá cùng các món bị xoá (`customer.items` chỉ chứa các món đó).

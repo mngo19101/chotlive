@@ -98,7 +98,7 @@ import {
 import { startSession, saveComment } from './history.js';
 import { fakeLiveComment } from './demo.js';
 import { exportOrdersToCSV } from './export.js';
-import { computeSales } from './sales.js';
+import { computeSales, computeRangeSales } from './sales.js';
 import { initAdminMonitor, onAdminUsersChanged, openAdminDays, openAdminDetail, refreshAdminMonitor } from './admin-monitor.js';
 
 /* ============================================================
@@ -1503,6 +1503,13 @@ $('#btn-apply-time-filter')?.addEventListener('click', () => {
     const to = calSel.to ?? from;
     $('#modal-filter-time')?.close();
     setLiveRange(from, to);
+    return;
+  }
+  if (timeFilterCtx === 'sales') {
+    const from = calSel.from ?? dayStart();
+    const to = calSel.to ?? from;
+    $('#modal-filter-time')?.close();
+    applySalesCustomRange(from, to);
     return;
   }
   $('#modal-filter-time')?.close();
@@ -5196,6 +5203,316 @@ $('#btn-export-sales-report')?.addEventListener('click', () => {
   } catch (err) {
     toast(err.message || 'Lỗi khi xuất file', '⚠️');
   }
+});
+
+/* ---------- Hộp thoại Doanh thu theo tháng & từng ngày ---------- */
+const salesMonthState = {
+  monthTs: 0, // ngày đầu tháng đang xem
+  wholeYear: false,
+  customFrom: null,
+  customTo: null
+};
+
+function monthStartTs(ts = Date.now()) {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+}
+
+function monthEndDayTs(mStartTs) {
+  const d = new Date(mStartTs);
+  return new Date(d.getFullYear(), d.getMonth() + 1, 0).getTime();
+}
+
+function shortDayText(ts, withYear = false) {
+  const d = new Date(ts);
+  const base = `${d.getDate()}/${d.getMonth() + 1}`;
+  return withYear ? `${base}/${d.getFullYear()}` : base;
+}
+
+function padDayText(ts, withShortYear = false) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  const base = `${p(d.getDate())}/${p(d.getMonth() + 1)}`;
+  return withShortYear ? `${base}/${String(d.getFullYear()).slice(-2)}` : base;
+}
+
+function openSalesDatePicker() {
+  timeFilterCtx = 'sales';
+  const today = dayStart();
+  if (salesMonthState.customFrom !== null) {
+    calSel.from = salesMonthState.customFrom;
+    calSel.to = salesMonthState.customTo ?? salesMonthState.customFrom;
+  } else {
+    const ms = salesMonthState.monthTs || monthStartTs(today);
+    calSel.from = ms;
+    calSel.to = Math.min(monthEndDayTs(ms), today);
+  }
+  calSel.month = calSel.to;
+  $('#time-range-block').hidden = true;
+  renderOrderCalendar();
+  markTimeChip();
+  $('#modal-filter-time')?.showModal();
+}
+
+function applySalesCustomRange(fromTs, toTs) {
+  salesMonthState.customFrom = Math.min(fromTs, toTs);
+  salesMonthState.customTo = Math.max(fromTs, toTs);
+  salesMonthState.wholeYear = false;
+  salesMonthState.monthTs = Math.min(monthStartTs(salesMonthState.customTo), monthStartTs(dayStart()));
+  renderSalesMonthModal();
+  const dlg = $('#modal-sales-month');
+  if (dlg && !dlg.open) dlg.showModal();
+}
+
+function renderSalesMonthModal() {
+  const dlg = $('#modal-sales-month');
+  if (!dlg) return;
+  const today = dayStart();
+  const thisMonth = monthStartTs(today);
+  const thisYear = new Date(today).getFullYear();
+  if (!salesMonthState.monthTs) salesMonthState.monthTs = thisMonth;
+
+  const probe = computeRangeSales(state.orders, { startTs: today, endTs: today, now: today });
+  const floorMonth = new Date(new Date(thisMonth).getFullYear(), new Date(thisMonth).getMonth() - 23, 1).getTime();
+  const earliestMonth = Math.min(
+    salesMonthState.monthTs,
+    Math.max(floorMonth, probe.firstSaleMonthTs ?? thisMonth)
+  );
+
+  const isCustom = salesMonthState.customFrom !== null;
+  const mDate = new Date(salesMonthState.monthTs);
+  const mYear = mDate.getFullYear();
+  const mNo = mDate.getMonth() + 1;
+
+  let startTs;
+  let endTs;
+  if (isCustom) {
+    startTs = salesMonthState.customFrom;
+    endTs = salesMonthState.customTo ?? startTs;
+  } else if (salesMonthState.wholeYear) {
+    startTs = new Date(mYear, 0, 1).getTime();
+    endTs = mYear === thisYear ? today : new Date(mYear, 11, 31).getTime();
+  } else {
+    startTs = salesMonthState.monthTs;
+    endTs = salesMonthState.monthTs === thisMonth ? today : monthEndDayTs(salesMonthState.monthTs);
+  }
+
+  const summary = computeRangeSales(state.orders, { startTs, endTs, now: today });
+
+  // Tiêu đề & nút lùi / tiến
+  let titleText = '';
+  let subText = '';
+  let canBack = false;
+  let canNext = false;
+  if (isCustom) {
+    const y1 = new Date(startTs).getFullYear();
+    const y2 = new Date(endTs).getFullYear();
+    if (startTs === endTs) {
+      titleText = `Ngày ${shortDayText(startTs, true)}`;
+    } else if (y1 === y2) {
+      titleText = `${padDayText(startTs)} – ${padDayText(endTs)} · ${y2}`;
+    } else {
+      titleText = `${shortDayText(startTs, true)} – ${shortDayText(endTs, true)}`;
+    }
+    subText = `${summary.spanDays} ngày đã chọn · chạm để đổi ngày`;
+    canBack = startTs > earliestMonth;
+    canNext = endTs < today;
+  } else if (salesMonthState.wholeYear) {
+    titleText = `Năm ${mYear}`;
+    subText = `${shortDayText(startTs)} – ${shortDayText(endTs)}${mYear === thisYear ? ' · đến hôm nay' : ''}`;
+    canBack = mYear > new Date(earliestMonth).getFullYear();
+    canNext = mYear < thisYear;
+  } else {
+    titleText = `Tháng ${mNo} · ${mYear}`;
+    subText = `${shortDayText(startTs)} – ${shortDayText(endTs)}${salesMonthState.monthTs === thisMonth ? ' · đến hôm nay' : ''}`;
+    canBack = salesMonthState.monthTs > earliestMonth;
+    canNext = salesMonthState.monthTs < thisMonth;
+  }
+
+  $('#sales-period-title').textContent = titleText;
+  $('#sales-period-sub').textContent = subText;
+  $('#btn-sales-period-prev').disabled = !canBack;
+  $('#btn-sales-period-next').disabled = !canNext;
+
+  // Hàng chip: T11 · T12 · Cả năm · Chọn ngày
+  const chips = [];
+  for (let cur = earliestMonth; cur <= thisMonth; ) {
+    const d = new Date(cur);
+    const y = d.getFullYear();
+    const label = y === thisYear ? `T${d.getMonth() + 1}` : `T${d.getMonth() + 1}/${String(y).slice(-2)}`;
+    const active = !isCustom && !salesMonthState.wholeYear && cur === salesMonthState.monthTs;
+    chips.push(`<button type="button" class="sales-mchip ${active ? 'active' : ''}" data-sales-m="${cur}">${esc(label)}</button>`);
+    cur = new Date(y, d.getMonth() + 1, 1).getTime();
+  }
+  const yearActive = !isCustom && salesMonthState.wholeYear;
+  chips.push(`<button type="button" class="sales-mchip ${yearActive ? 'active' : ''}" data-sales-year="1">Cả năm ${mYear}</button>`);
+
+  let customLabel = 'Chọn ngày';
+  if (isCustom) {
+    const y1 = new Date(startTs).getFullYear();
+    const y2 = new Date(endTs).getFullYear();
+    customLabel =
+      startTs === endTs
+        ? shortDayText(startTs, y1 !== thisYear)
+        : `${shortDayText(startTs, y1 !== thisYear)} – ${shortDayText(endTs, y2 !== thisYear)}`;
+  }
+  chips.push(
+    `<button type="button" class="sales-mchip pick-date ${isCustom ? 'active' : ''}" data-sales-pick-date="1"><svg class="ic sm"><use href="#i-cal"/></svg><span>${esc(customLabel)}</span></button>`
+  );
+  $('#sales-month-chips').innerHTML = chips.join('');
+
+  // Thẻ tổng tiền
+  const heroLabel = isCustom
+    ? startTs === endTs
+      ? `Doanh thu ngày ${customLabel}`
+      : `Tổng doanh thu · ${customLabel}`
+    : salesMonthState.wholeYear
+    ? `Tổng doanh thu năm ${mYear}`
+    : `Tổng doanh thu tháng ${mNo}`;
+  $('#sales-range-hero-label').textContent = heroLabel;
+  $('#sales-range-hero-amount').innerHTML = formatVNDHtml(summary.revenue);
+  if (summary.growthPct !== null) {
+    const up = summary.growthPct >= 0;
+    $('#sales-range-hero-growth').innerHTML = `<span class="hero-growth-pill"><span style="color:${up ? '#4ADE9C' : '#FF7B7B'}">${up ? '+' : ''}${summary.growthPct}%</span></span><span class="hero-growth-compare">so với kỳ trước</span>`;
+  } else {
+    $('#sales-range-hero-growth').innerHTML = '<span class="hero-growth-compare">Kỳ trước chưa có doanh thu</span>';
+  }
+
+  // 3 ô chỉ số
+  $('#sales-range-orders').textContent = String(summary.orders);
+  $('#sales-range-guests').textContent = String(summary.customers);
+  $('#sales-range-new').textContent = summary.newCustomers > 0 ? `${summary.newCustomers} mới` : '';
+  $('#sales-range-avg').textContent = summary.daysSold > 0 ? shortMoney(summary.avgPerSoldDay) : '0';
+
+  // Bảng Chi tiết từng ngày khi đang chọn ngày / khoảng ngày
+  const dailyCard = $('#sales-daily-card');
+  if (isCustom) {
+    dailyCard.hidden = false;
+    $('#sales-daily-heading').textContent =
+      summary.dailyRows.length > 10 ? `Chi tiết từng ngày (${summary.dailyRows.length} ngày)` : 'Chi tiết từng ngày';
+    $('#sales-daily-list').innerHTML = summary.dailyRows
+      .map((r) => {
+        const has = r.orders > 0 || r.revenue > 0;
+        const y = new Date(r.dayTs).getFullYear();
+        const dText = `${r.weekday}, ${padDayText(r.dayTs, y !== thisYear)}`;
+        const meta = has ? `${r.orders} đơn · ${r.customers} khách` : 'Không có đơn';
+        return `<button type="button" class="sales-day-row ${has ? '' : 'empty'}" data-sales-open-day="${r.dayTs}" ${has ? '' : 'disabled'}>
+          <span class="sales-day-dot"></span>
+          <span class="sales-day-label">${esc(dText)}</span>
+          <span class="sales-day-meta">${esc(meta)}</span>
+          <span class="sales-day-amt">${esc(formatVND(r.revenue))}</span>
+        </button>`;
+      })
+      .join('');
+  } else {
+    dailyCard.hidden = true;
+  }
+
+  // Khách mua nhiều nhất
+  $('#sales-top-scope').textContent = isCustom ? customLabel : '';
+  if (summary.top.length === 0) {
+    $('#sales-top-list').innerHTML = '<div class="empty-box" style="padding:14px 0">Khoảng thời gian này chưa có đơn nào.</div>';
+  } else {
+    $('#sales-top-list').innerHTML = summary.top
+      .slice(0, 5)
+      .map(
+        (c, i) => `<div class="sales-top-row">
+        <span class="sales-top-rank">${i + 1}</span>
+        <span class="sales-top-name">${esc(c.name)}</span>
+        <span class="sales-top-cnt">${c.orders} đơn</span>
+        <span class="sales-top-amt">${esc(formatVND(c.total))}</span>
+      </div>`
+      )
+      .join('');
+  }
+}
+
+function openSalesMonthModal() {
+  salesMonthState.monthTs = monthStartTs(dayStart());
+  salesMonthState.wholeYear = false;
+  salesMonthState.customFrom = null;
+  salesMonthState.customTo = null;
+  renderSalesMonthModal();
+  $('#modal-sales-month')?.showModal();
+}
+
+$('#btn-open-sales-month')?.addEventListener('click', openSalesMonthModal);
+$('#btn-open-sales-month')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openSalesMonthModal();
+  }
+});
+$('#btn-sales-period-center')?.addEventListener('click', openSalesDatePicker);
+
+$('#btn-sales-period-prev')?.addEventListener('click', () => {
+  if (salesMonthState.customFrom !== null) {
+    const lo = salesMonthState.customFrom;
+    const hi = salesMonthState.customTo ?? lo;
+    let span = 0;
+    for (let cur = lo; cur <= hi; cur = addDays(cur, 1)) span += 1;
+    salesMonthState.customFrom = addDays(lo, -span);
+    salesMonthState.customTo = addDays(hi, -span);
+  } else {
+    const d = new Date(salesMonthState.monthTs);
+    if (salesMonthState.wholeYear) d.setFullYear(d.getFullYear() - 1);
+    else d.setMonth(d.getMonth() - 1);
+    salesMonthState.monthTs = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }
+  renderSalesMonthModal();
+});
+
+$('#btn-sales-period-next')?.addEventListener('click', () => {
+  const today = dayStart();
+  if (salesMonthState.customFrom !== null) {
+    const lo = salesMonthState.customFrom;
+    const hi = salesMonthState.customTo ?? lo;
+    let span = 0;
+    for (let cur = lo; cur <= hi; cur = addDays(cur, 1)) span += 1;
+    let nextHi = addDays(hi, span);
+    let nextLo = addDays(lo, span);
+    if (nextHi > today) {
+      nextHi = today;
+      nextLo = addDays(today, -(span - 1));
+    }
+    salesMonthState.customFrom = nextLo;
+    salesMonthState.customTo = nextHi;
+  } else {
+    const d = new Date(salesMonthState.monthTs);
+    if (salesMonthState.wholeYear) d.setFullYear(d.getFullYear() + 1);
+    else d.setMonth(d.getMonth() + 1);
+    salesMonthState.monthTs = Math.min(new Date(d.getFullYear(), d.getMonth(), 1).getTime(), monthStartTs(today));
+  }
+  renderSalesMonthModal();
+});
+
+$('#sales-month-chips')?.addEventListener('click', (e) => {
+  const pickBtn = e.target.closest('[data-sales-pick-date]');
+  if (pickBtn) return openSalesDatePicker();
+  const yearBtn = e.target.closest('[data-sales-year]');
+  if (yearBtn) {
+    salesMonthState.customFrom = null;
+    salesMonthState.customTo = null;
+    salesMonthState.wholeYear = true;
+    return renderSalesMonthModal();
+  }
+  const mBtn = e.target.closest('[data-sales-m]');
+  if (mBtn) {
+    salesMonthState.customFrom = null;
+    salesMonthState.customTo = null;
+    salesMonthState.wholeYear = false;
+    salesMonthState.monthTs = Number(mBtn.dataset.salesM);
+    renderSalesMonthModal();
+  }
+});
+
+$('#sales-daily-list')?.addEventListener('click', (e) => {
+  const row = e.target.closest('[data-sales-open-day]');
+  if (!row || row.disabled) return;
+  const ts = Number(row.dataset.salesOpenDay);
+  $('#modal-sales-month')?.close();
+  switchTab('orders');
+  setOrderRange(ts, ts);
 });
 
 /** Số tiền viết gọn để ghi trên đầu cột biểu đồ: 4,9tr, 850k. */

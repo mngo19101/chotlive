@@ -278,6 +278,7 @@ struct Timeline: View {
 struct DateFilterSheet: View {
     @EnvironmentObject var ui: AppUI
     @EnvironmentObject var store: Store
+    let salesMode: Bool
     let onApply: (DateFilter) -> Void
 
     /// Tháng đang hiện, luôn là ngày đầu tháng. Đặt một lần trong init: `onAppear` có thể chạy lại khi bảng
@@ -302,7 +303,8 @@ struct DateFilterSheet: View {
     private var cal: Calendar { Calendar.current }
     private var today: Date { cal.startOfDay(for: Clock.now) }
 
-    init(filter: DateFilter, onApply: @escaping (DateFilter) -> Void) {
+    init(filter: DateFilter, salesMode: Bool = false, onApply: @escaping (DateFilter) -> Void) {
+        self.salesMode = salesMode
         self.onApply = onApply
         let cal = Calendar.current
         let first = cal.dateInterval(of: .month, for: filter.endDay)?.start ?? cal.startOfDay(for: filter.endDay)
@@ -342,7 +344,7 @@ struct DateFilterSheet: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetTitle(title: "Xem lại thời điểm")
+            SheetTitle(title: salesMode ? "Chọn ngày xem doanh thu" : "Xem lại thời điểm")
                 .padding(.top, 8)
             presetRow.padding(.top, 12)
             fromToRow.padding(.top, 14)
@@ -353,7 +355,9 @@ struct DateFilterSheet: View {
             // Lịch và lưới tháng cao bằng nhau để bảng không nhảy khi đổi qua lại.
             .frame(height: Self.weekdayHeight + Self.rowHeight * 6, alignment: .top)
             hint.padding(.top, 8)
-            timeSection.padding(.top, 10)
+            if !salesMode {
+                timeSection.padding(.top, 10)
+            }
             PrimaryButton(title: applyTitle, enabled: start != nil) { apply() }
                 .padding(.top, 12)
         }
@@ -492,7 +496,9 @@ struct DateFilterSheet: View {
         return (0..<42).map { cal.date(byAdding: .day, value: $0 - leading, to: month) ?? month }
     }
 
-    private var liveDays: Set<Date> { Set(store.sessions.map { cal.startOfDay(for: $0.start) }) }
+    private var markedDays: Set<Date> {
+        salesMode ? store.saleDays : Set(store.sessions.map { cal.startOfDay(for: $0.start) })
+    }
 
     /// Khoảng đang chọn, ngày sớm đứng trước.
     private var range: (lo: Date, hi: Date)? {
@@ -503,7 +509,7 @@ struct DateFilterSheet: View {
 
     private var calendar: some View {
         let days = gridDays
-        let live = liveDays
+        let live = markedDays
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(["T2", "T3", "T4", "T5", "T6", "T7", "CN"], id: \.self) { d in
@@ -565,7 +571,7 @@ struct DateFilterSheet: View {
             }
             T("\(cal.component(.day, from: d))", 15, isEdge || isToday ? .heavy : .medium, isEdge ? Theme.ink : color)
             if live.contains(d) {
-                Circle().fill(isEdge ? Color.white : Theme.live)
+                Circle().fill(isEdge ? (salesMode ? Theme.ink : Color.white) : (salesMode ? Theme.orange : Theme.live))
                     .frame(width: 5, height: 5)
                     .offset(y: 13)
             }
@@ -645,12 +651,21 @@ struct DateFilterSheet: View {
     // MARK: Lưới tháng / năm
 
     private var minYear: Int {
-        let first = store.sessions.map(\.start).min() ?? Clock.now
-        return min(cal.component(.year, from: first), cal.component(.year, from: Clock.now) - 1)
+        let firstSession = store.sessions.map(\.start).min()
+        let firstSale = store.firstSaleMonth
+        let earliest = [firstSession, firstSale].compactMap { $0 }.min() ?? Clock.now
+        return min(cal.component(.year, from: earliest), cal.component(.year, from: Clock.now) - 1)
     }
 
     private func monthCounts(_ year: Int) -> [Int: Int] {
         var out: [Int: Int] = [:]
+        if salesMode {
+            for d in store.saleDays {
+                let c = cal.dateComponents([.year, .month], from: d)
+                if c.year == year, let m = c.month { out[m, default: 0] += 1 }
+            }
+            return out
+        }
         for s in store.sessions {
             let c = cal.dateComponents([.year, .month], from: s.start)
             if c.year == year, let m = c.month { out[m, default: 0] += 1 }
@@ -687,7 +702,8 @@ struct DateFilterSheet: View {
     }
 
     private func monthTile(_ m: Int, count: Int, future: Bool, current: Bool) -> some View {
-        let note = future ? "chưa tới" : count > 0 ? "\(count) phiên" : "không live"
+        let note = future ? "chưa tới" : salesMode ? (count > 0 ? "\(count) ngày bán" : "chưa bán")
+                          : (count > 0 ? "\(count) phiên" : "không live")
         return VStack(spacing: 2) {
             T("Thg \(m)", 15, .bold, future ? Theme.faint : Theme.ink)
             T(note, 11, .semibold, future ? Theme.faint : Theme.muted)
@@ -716,7 +732,62 @@ struct DateFilterSheet: View {
                                       fromMinute: fromMinute, toMinute: toMinute)).count
     }
 
+    @ViewBuilder
     private var hint: some View {
+        if salesMode {
+            salesHint
+        } else {
+            liveHint
+        }
+    }
+
+    private var salesHint: some View {
+        let r = range
+        let summary: SalesSummary? = r.map {
+            let afterHi = cal.date(byAdding: .day, value: 1, to: $0.hi) ?? $0.hi
+            return store.salesSummary(from: $0.lo, to: afterHi)
+        }
+        var text = "Chạm ngày đầu rồi ngày cuối (lật qua tháng khác được), hoặc giữ kéo"
+        if let r, let s = summary {
+            let span = (cal.dateComponents([.day], from: r.lo, to: r.hi).day ?? 0) + 1
+            if end == nil {
+                text = "Đã chọn \(shortDate(r.lo)) · chạm ngày cuối (lật tháng khác được)"
+            } else if span == 1 {
+                text = "Ngày \(shortDate(r.lo)) · \(s.orders > 0 ? "\(s.orders) đơn" : "không có đơn")"
+            } else {
+                text = "\(s.daysSold)/\(span) ngày có bán (\(shortDate(r.lo)) – \(shortDate(r.hi)))"
+            }
+        }
+        let hasPick = r != nil
+        let rev = summary?.revenue ?? 0
+        return HStack(spacing: 8) {
+            if !hasPick {
+                Icon(name: .calendar, size: 15, color: Theme.muted)
+            } else {
+                Circle().fill(rev > 0 ? Theme.orange : Theme.faint).frame(width: 7, height: 7)
+            }
+            T(text, 12.5, hasPick ? .bold : .semibold, hasPick ? Theme.ink : Theme.muted)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if hasPick {
+                T(money(rev), 13, .heavy, rev > 0 ? Theme.accent : Theme.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(minHeight: 42)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(hasPick ? Theme.peachSoft : Theme.field)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(hasPick ? Theme.peachLine : Color.clear, lineWidth: 1))
+        )
+    }
+
+    private var liveHint: some View {
         let r = range
         let count = r.map { sessionCount($0.lo, $0.hi) } ?? 0
         let done = r != nil && end != nil
@@ -825,6 +896,10 @@ struct DateFilterSheet: View {
 
     private var applyTitle: String {
         guard let r = range else { return "Chọn ngày để xem" }
+        if salesMode {
+            if r.lo == r.hi { return "Xem doanh thu · ngày \(shortDate(r.lo))" }
+            return "Xem doanh thu · \(shortDate(r.lo)) – \(shortDate(r.hi))"
+        }
         if r.lo == r.hi { return "Xem ngày \(shortDate(r.lo))" }
         return "Áp dụng · \(shortDate(r.lo)) – \(shortDate(r.hi))"
     }

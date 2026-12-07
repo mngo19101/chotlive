@@ -16,6 +16,8 @@ import com.chotlive.app.model.Order
 import com.chotlive.app.model.OrderItem
 import com.chotlive.app.model.OrderStatus
 import com.chotlive.app.model.PriceParser
+import com.chotlive.app.model.SalesDayOrder
+import com.chotlive.app.model.SalesDayRow
 import com.chotlive.app.model.SalesSummary
 import com.chotlive.app.model.ShipInfo
 import com.chotlive.app.model.ShipState
@@ -823,6 +825,76 @@ class Store(private val directory: File, account: String?) {
     /** Tháng đầu tiên có món chốt; null khi chưa bán gì. */
     val firstSaleMonth: LocalDate?
         get() = customers.mapNotNull { c -> c.items.minOfOrNull { it.ts } }.minOrNull()?.let { monthStart(Clock.day(it)) }
+
+    /** Các ngày có ít nhất một món có giá > 0 (đánh dấu chấm trên lịch chọn ngày doanh thu). */
+    val saleDays: Set<LocalDate>
+        get() {
+            val out = HashSet<LocalDate>()
+            for (c in customers) for (it in c.items) {
+                if (it.lineTotal > 0) out.add(Clock.day(it.ts))
+            }
+            return out
+        }
+
+    /** Doanh thu từng tháng nằm trong khoảng [startDay, endDay], chỉ cộng các món thuộc đúng khoảng ngày đã chọn. */
+    fun monthlyRevenuesClipped(startDay: LocalDate, endDay: LocalDate): List<Pair<LocalDate, Int>> {
+        if (endDay < startDay) return emptyList()
+        val totals = HashMap<LocalDate, Int>()
+        for (c in customers) for (it in c.items) {
+            val d = Clock.day(it.ts)
+            if (d >= startDay && d <= endDay) {
+                val m = monthStart(d)
+                totals[m] = (totals[m] ?: 0) + it.lineTotal
+            }
+        }
+        val targets = generateSequence(monthStart(startDay)) { it.plusMonths(1) }
+            .takeWhile { it <= monthStart(endDay) }
+            .toList()
+        return targets.map { it to (totals[it] ?: 0) }
+    }
+
+    /**
+     * Bảng chi tiết từng ngày từ `startDay` tới `endDay` (giới hạn tới `today`), sắp mới nhất lên đầu.
+     * Tiền, số đơn và số khách mỗi ngày khớp với `salesSummary(start, end)`.
+     */
+    fun salesDailyRows(startDay: LocalDate, endDay: LocalDate, today: LocalDate = Clock.today()): List<SalesDayRow> {
+        val last = minOf(endDay, today)
+        if (last < startDay) return emptyList()
+        val rev = HashMap<LocalDate, Int>()
+        val custs = HashMap<LocalDate, HashSet<String>>()
+        val ords = HashMap<LocalDate, HashSet<String>>()
+        for (c in customers) for (it in c.items) {
+            val d = Clock.day(it.ts)
+            if (d >= startDay && d <= last) {
+                rev[d] = (rev[d] ?: 0) + it.lineTotal
+                custs.getOrPut(d) { HashSet() }.add(c.id)
+                val g = it.groupId ?: "day-${Clock.startOfDay(d) / 1000}"
+                ords.getOrPut(d) { HashSet() }.add("${c.id}|$g")
+            }
+        }
+        val span = (last.toEpochDay() - startDay.toEpochDay()).toInt() + 1
+        return (span - 1 downTo 0).map { off ->
+            val d = startDay.plusDays(off.toLong())
+            SalesDayRow(d, rev[d] ?: 0, ords[d]?.size ?: 0, custs[d]?.size ?: 0)
+        }
+    }
+
+    /** Các đơn có món chốt trong ngày `day`, mới nhất lên đầu. */
+    fun salesOrders(day: LocalDate): List<SalesDayOrder> {
+        val out = mutableListOf<SalesDayOrder>()
+        for (c in customers) {
+            if (c.items.none { Clock.day(it.ts) == day }) continue
+            for (o in orders(c)) {
+                val its = o.items.filter { Clock.day(it.ts) == day }
+                if (its.isEmpty()) continue
+                val amount = its.sumOf { it.lineTotal }
+                val qty = its.sumOf { maxOf(it.qty, 1) }
+                val latest = its.maxOfOrNull { it.ts } ?: 0L
+                out.add(SalesDayOrder(o, amount, qty, latest))
+            }
+        }
+        return out.sortedByDescending { it.latestOnDay }
+    }
 
     /**
      * Số liệu một khoảng ngày [start, end): tổng tiền, số đơn, số khách, khách mua nhiều nhất.

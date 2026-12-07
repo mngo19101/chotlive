@@ -61,4 +61,49 @@ final class SalesMonthTests: XCTestCase {
         XCTAssertEqual(sep.revenue, 0)
         XCTAssertTrue(sep.top.isEmpty)
     }
+
+    func testCrossMonthDailyBreakdownAndDayOrders() throws {
+        let (store, cleanup) = try makeStore()
+        defer { cleanup() }
+        // Một đơn mở của Hà kéo dài từ 29/11 sang 02/12 (cùng groupId "g-span"), và một đơn riêng của Anh ngày 05/12.
+        store.customers = [
+            Customer(id: "ha", uniqueId: "ha", userId: "", nickname: "Hà", items: [
+                item("h1", 200_000, day(2026, 11, 29, 19), qty: 2, group: "g-span"),
+                item("h2", 150_000, day(2026, 12, 2, 21), group: "g-span"),
+            ]),
+            Customer(id: "anh", uniqueId: "anh", userId: "", nickname: "Anh", items: [
+                item("a1", 320_000, day(2026, 12, 5, 20), group: "g2"),
+            ]),
+        ]
+
+        // Chọn vắt từ 28/11 qua 06/12 (9 ngày): tổng tiền các dòng từng ngày phải khớp đúng salesSummary.
+        let rows = store.salesDailyRows(from: day(2026, 11, 28), through: day(2026, 12, 6), now: day(2026, 12, 8))
+        XCTAssertEqual(rows.count, 9)
+        // Mới nhất lên đầu: 06/12 -> 28/11
+        XCTAssertEqual(rows.first?.day, day(2026, 12, 6, 0))
+        XCTAssertEqual(rows.last?.day, day(2026, 11, 28, 0))
+
+        let summary = store.salesSummary(from: day(2026, 11, 28, 0), to: day(2026, 12, 7, 0))
+        XCTAssertEqual(summary.revenue, 400_000 + 150_000 + 320_000)
+        XCTAssertEqual(rows.reduce(0) { $0 + $1.revenue }, summary.revenue)
+        XCTAssertEqual(rows.filter { $0.revenue > 0 }.count, summary.daysSold)
+
+        // Ngày 02/12: món h2 (150k) của đơn kéo dài từ 29/11 vẫn hiện đúng trong ngày 02/12.
+        let dec2 = rows.first { $0.day == day(2026, 12, 2, 0) }
+        XCTAssertEqual(dec2?.revenue, 150_000)
+        XCTAssertEqual(dec2?.orders, 1)
+        XCTAssertEqual(dec2?.customers, 1)
+
+        let dec2Orders = store.salesOrders(on: day(2026, 12, 2))
+        XCTAssertEqual(dec2Orders.count, 1)
+        XCTAssertEqual(dec2Orders.first?.dayAmount, 150_000)
+        XCTAssertEqual(dec2Orders.first?.dayItems, 1)
+
+        // saleDays chỉ chứa đúng 3 ngày có bán.
+        XCTAssertEqual(store.saleDays, Set([day(2026, 11, 29, 0), day(2026, 12, 2, 0), day(2026, 12, 5, 0)]))
+
+        // Gom theo tháng trong khoảng cắt (29/11 -> 05/12): tháng 11 = 400k, tháng 12 = 470k.
+        let clipped = store.monthlyRevenuesClipped(from: day(2026, 11, 29), through: day(2026, 12, 5))
+        XCTAssertEqual(clipped.map(\.1), [400_000, 470_000])
+    }
 }

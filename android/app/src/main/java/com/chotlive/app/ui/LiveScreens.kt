@@ -290,7 +290,11 @@ private const val DATE_WEEKDAY = 30f
  * hoặc giữ và kéo qua nhiều ngày. Chấm đỏ là ngày có live; bấm tên tháng để mở lưới tháng / năm.
  */
 @Composable
-fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
+fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) =
+    DateFilterSheet(initial = initial, salesMode = false, onApply = onApply)
+
+@Composable
+fun DateFilterSheet(initial: DateFilter, salesMode: Boolean, onApply: (DateFilter) -> Unit) {
     val ui = LocalAppUI.current
     val store = LocalApp.current.store
     val haptic = LocalHapticFeedback.current
@@ -316,7 +320,9 @@ fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
         val e = end ?: s
         if (s <= e) s to e else e to s
     }
-    val liveDays = remember(store.sessions) { store.sessions.map { Clock.day(it.start) }.toSet() }
+    val markedDays = remember(store.sessions, store.customers, salesMode) {
+        if (salesMode) store.saleDays else store.sessions.map { Clock.day(it.start) }.toSet()
+    }
 
     fun tap(d: LocalDate) {
         preset = null
@@ -338,7 +344,9 @@ fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
             .animateContentSize(tween(180))
             .padding(horizontal = Metrics.GUTTER.dp)
     ) {
-        Box(Modifier.padding(top = 8.dp)) { SheetTitle("Xem lại thời điểm") }
+        Box(Modifier.padding(top = 8.dp)) {
+            SheetTitle(if (salesMode) "Chọn ngày xem doanh thu" else "Xem lại thời điểm")
+        }
 
         // Chọn nhanh
         Row(
@@ -396,12 +404,12 @@ fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
         // Lịch và lưới tháng cao bằng nhau để bảng không nhảy khi đổi qua lại.
         Box(Modifier.fillMaxWidth().height((DATE_WEEKDAY + DATE_ROW * 6).dp)) {
             if (pickingMonth) {
-                MonthPicker(month, pickerYear, today, { pickerYear = it }) { m ->
+                MonthPicker(month, pickerYear, today, salesMode, { pickerYear = it }) { m ->
                     month = YearMonth.of(pickerYear, m)
                     pickingMonth = false
                 }
             } else {
-                Calendar(month, today, range, liveDays, onTap = { tap(it) }, onDragStart = { d ->
+                Calendar(month, today, range, markedDays, salesMode, onTap = { tap(it) }, onDragStart = { d ->
                     preset = null
                     start = d
                     end = d
@@ -422,11 +430,15 @@ fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
             }
         }
 
-        // Gợi ý và số phiên live
-        Hint(range, end != null, fromMinute, toMinute)
+        // Gợi ý và số phiên live / tổng tiền doanh thu
+        if (salesMode) {
+            SalesHint(range, end != null)
+        } else {
+            Hint(range, end != null, fromMinute, toMinute)
+        }
 
-        // Khung giờ
-        Column(Modifier.padding(top = 10.dp)) {
+        // Khung giờ (chỉ dùng cho Bình luận / Đơn hàng)
+        if (!salesMode) Column(Modifier.padding(top = 10.dp)) {
             Row(
                 Modifier.fillMaxWidth().height(46.dp).cardStyle(14f).plainTap {
                     showTime = !showTime
@@ -476,6 +488,8 @@ fun DateFilterSheet(initial: DateFilter, onApply: (DateFilter) -> Unit) {
 
         val applyTitle = when {
             range == null -> "Chọn ngày để xem"
+            salesMode && range.first == range.second -> "Xem doanh thu · ngày ${shortDate(range.first)}"
+            salesMode -> "Xem doanh thu · ${shortDate(range.first)} – ${shortDate(range.second)}"
             range.first == range.second -> "Xem ngày ${shortDate(range.first)}"
             else -> "Áp dụng · ${shortDate(range.first)} – ${shortDate(range.second)}"
         }
@@ -524,7 +538,7 @@ private fun NavCircle(icon: IconName, enabled: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Calendar(
-    month: YearMonth, today: LocalDate, range: Pair<LocalDate, LocalDate>?, liveDays: Set<LocalDate>,
+    month: YearMonth, today: LocalDate, range: Pair<LocalDate, LocalDate>?, liveDays: Set<LocalDate>, salesMode: Boolean,
     onTap: (LocalDate) -> Unit, onDragStart: (LocalDate) -> Unit, onDragTo: (LocalDate) -> Unit, onDragEnd: () -> Unit,
 ) {
     // Luôn 6 hàng từ Thứ Hai, để chiều cao lịch không đổi giữa các tháng.
@@ -605,7 +619,7 @@ private fun Calendar(
                             }
                         }
                         Row(Modifier.fillMaxSize()) {
-                            for (d in week) CalendarDay(d, month, today, range, liveDays.contains(d), Modifier.width(cellW))
+                            for (d in week) CalendarDay(d, month, today, range, liveDays.contains(d), salesMode, Modifier.width(cellW))
                         }
                     }
                 }
@@ -615,7 +629,10 @@ private fun Calendar(
 }
 
 @Composable
-private fun CalendarDay(d: LocalDate, month: YearMonth, today: LocalDate, range: Pair<LocalDate, LocalDate>?, live: Boolean, modifier: Modifier) {
+private fun CalendarDay(
+    d: LocalDate, month: YearMonth, today: LocalDate, range: Pair<LocalDate, LocalDate>?,
+    live: Boolean, salesMode: Boolean, modifier: Modifier,
+) {
     val inMonth = YearMonth.from(d) == month
     val future = d > today
     val isEdge = range != null && (d == range.first || d == range.second)
@@ -626,17 +643,27 @@ private fun CalendarDay(d: LocalDate, month: YearMonth, today: LocalDate, range:
         else if (isToday) Box(Modifier.size(40.dp).border(1.5.dp, C.ink, CircleShape))
         OnAccent(isEdge) {
             T("${d.dayOfMonth}", 15f, if (isEdge || isToday) BV.HEAVY else BV.MEDIUM, if (isEdge) C.ink else color)
+            if (live) {
+                val dotColor = if (isEdge) (if (salesMode) C.ink else Color.White) else (if (salesMode) C.orange else C.live)
+                Box(Modifier.offset(y = 13.dp).size(5.dp).clip(CircleShape).background(dotColor))
+            }
         }
-        if (live) Box(Modifier.offset(y = 13.dp).size(5.dp).clip(CircleShape).background(if (isEdge) Color.White else C.live))
     }
 }
 
 @Composable
-private fun MonthPicker(shown: YearMonth, year: Int, today: LocalDate, onYear: (Int) -> Unit, onPick: (Int) -> Unit) {
+private fun MonthPicker(shown: YearMonth, year: Int, today: LocalDate, salesMode: Boolean, onYear: (Int) -> Unit, onPick: (Int) -> Unit) {
     val store = LocalApp.current.store
-    val minYear = minOf(store.sessions.minOfOrNull { Clock.day(it.start).year } ?: today.year, today.year - 1)
-    val counts = remember(store.sessions, year) {
-        store.sessions.map { YearMonth.from(Clock.day(it.start)) }.filter { it.year == year }.groupingBy { it.monthValue }.eachCount()
+    val firstSessionYear = store.sessions.minOfOrNull { Clock.day(it.start).year }
+    val firstSaleYear = store.firstSaleMonth?.year
+    val earliestYear = listOfNotNull(firstSessionYear, firstSaleYear).minOrNull() ?: today.year
+    val minYear = minOf(earliestYear, today.year - 1)
+    val counts = remember(store.sessions, store.customers, year, salesMode) {
+        if (salesMode) {
+            store.saleDays.map { YearMonth.from(it) }.filter { it.year == year }.groupingBy { it.monthValue }.eachCount()
+        } else {
+            store.sessions.map { YearMonth.from(Clock.day(it.start)) }.filter { it.year == year }.groupingBy { it.monthValue }.eachCount()
+        }
     }
     Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clip(rounded(16f)).background(C.field), verticalAlignment = Alignment.CenterVertically) {
@@ -651,7 +678,11 @@ private fun MonthPicker(shown: YearMonth, year: Int, today: LocalDate, onYear: (
                     val future = year > today.year || (year == today.year && m > today.monthValue)
                     val current = shown.year == year && shown.monthValue == m
                     val count = counts[m] ?: 0
-                    val note = if (future) "chưa tới" else if (count > 0) "$count phiên" else "không live"
+                    val note = when {
+                        future -> "chưa tới"
+                        salesMode -> if (count > 0) "$count ngày bán" else "chưa bán"
+                        else -> if (count > 0) "$count phiên" else "không live"
+                    }
                     OnAccent(current) {
                         Column(
                             Modifier.weight(1f).height(56.dp)
@@ -667,6 +698,40 @@ private fun MonthPicker(shown: YearMonth, year: Int, today: LocalDate, onYear: (
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SalesHint(range: Pair<LocalDate, LocalDate>?, hasEnd: Boolean) {
+    val store = LocalApp.current.store
+    val summary = remember(store.customers, range) {
+        range?.let { store.salesSummary(it.first, it.second.plusDays(1)) }
+    }
+    var text = "Chạm ngày đầu rồi ngày cuối (lật qua tháng khác được), hoặc giữ kéo"
+    if (range != null && summary != null) {
+        val (lo, hi) = range
+        val span = (hi.toEpochDay() - lo.toEpochDay()).toInt() + 1
+        text = when {
+            !hasEnd -> "Đã chọn ${shortDate(lo)} · chạm ngày cuối (lật tháng khác được)"
+            span == 1 -> "Ngày ${shortDate(lo)} · ${if (summary.orders > 0) "${summary.orders} đơn" else "không có đơn"}"
+            else -> "${summary.daysSold}/$span ngày có bán (${shortDate(lo)} – ${shortDate(hi)})"
+        }
+    }
+    val hasPick = range != null
+    val rev = summary?.revenue ?: 0
+    Row(
+        Modifier.padding(top = 8.dp).fillMaxWidth().height(56.dp)
+            .cardStyle(12f, if (hasPick) C.peachSoft else C.field, if (hasPick) C.peachLine else Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!hasPick) Icon(IconName.CALENDAR, 15f, color = C.muted)
+        else Box(Modifier.size(7.dp).clip(CircleShape).background(if (rev > 0) C.orange else C.faint))
+        T(text, 12.5f, if (hasPick) BV.BOLD else BV.SEMIBOLD, if (hasPick) C.ink else C.muted, Modifier.weight(1f), maxLines = 2)
+        if (hasPick) {
+            T(money(rev), 13f, BV.HEAVY, if (rev > 0) C.accent else C.muted, maxLines = 1)
         }
     }
 }

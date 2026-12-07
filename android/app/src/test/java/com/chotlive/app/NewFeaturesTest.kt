@@ -88,6 +88,49 @@ class NewFeaturesTest {
         assertEquals(0, days.first { it.first == LocalDate.of(2026, 11, 15) }.second)
     }
 
+    @Test
+    fun crossMonthDailyBreakdownAndDayOrders() {
+        val store = newStore()
+        // Một đơn mở của Hà kéo dài từ 29/11 sang 02/12 (cùng groupId "g-span"), và một đơn riêng của Anh ngày 05/12.
+        store.replaceCustomersForTest(listOf(
+            Customer(id = "ha", uniqueId = "ha", nickname = "Hà", items = listOf(
+                item("h1", 200_000, at(2026, 11, 29, 19), qty = 2, group = "g-span"),
+                item("h2", 150_000, at(2026, 12, 2, 21), group = "g-span"),
+            )),
+            Customer(id = "anh", uniqueId = "anh", nickname = "Anh", items = listOf(
+                item("a1", 320_000, at(2026, 12, 5, 20), group = "g2"),
+            )),
+        ))
+
+        val rows = store.salesDailyRows(LocalDate.of(2026, 11, 28), LocalDate.of(2026, 12, 6), LocalDate.of(2026, 12, 8))
+        assertEquals(9, rows.size)
+        assertEquals(LocalDate.of(2026, 12, 6), rows.first().day)
+        assertEquals(LocalDate.of(2026, 11, 28), rows.last().day)
+
+        val summary = store.salesSummary(LocalDate.of(2026, 11, 28), LocalDate.of(2026, 12, 7))
+        assertEquals(870_000, summary.revenue)
+        assertEquals(summary.revenue, rows.sumOf { it.revenue })
+        assertEquals(summary.daysSold, rows.count { it.revenue > 0 })
+
+        val dec2 = rows.first { it.day == LocalDate.of(2026, 12, 2) }
+        assertEquals(150_000, dec2.revenue)
+        assertEquals(1, dec2.orders)
+        assertEquals(1, dec2.customers)
+
+        val dec2Orders = store.salesOrders(LocalDate.of(2026, 12, 2))
+        assertEquals(1, dec2Orders.size)
+        assertEquals(150_000, dec2Orders.first().dayAmount)
+        assertEquals(1, dec2Orders.first().dayItems)
+
+        assertEquals(
+            setOf(LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 5)),
+            store.saleDays,
+        )
+
+        val clipped = store.monthlyRevenuesClipped(LocalDate.of(2026, 11, 29), LocalDate.of(2026, 12, 5))
+        assertEquals(listOf(400_000, 470_000), clipped.map { it.second })
+    }
+
     // MARK: - Nháp bị xoá trên Viettel Post
 
     private fun parse(text: String, status: Int = 200, sees: Boolean = true) =

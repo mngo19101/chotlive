@@ -196,6 +196,8 @@ enum Route: Hashable {
     case trash
     /// Doanh thu một tháng (ngày đầu tháng); mở từ thẻ tháng hoặc cột tháng trong tab Doanh số.
     case salesMonth(Date)
+    /// Danh sách đơn có món chốt trong một ngày; mở từ bảng Chi tiết từng ngày.
+    case salesDay(Date)
 }
 
 struct SheetItem: Identifiable {

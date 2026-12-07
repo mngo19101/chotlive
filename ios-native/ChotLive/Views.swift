@@ -115,6 +115,7 @@ struct MainShell: View {
         case .vtpDraft: VtpConnectView(focusDraft: true)
         case .trash: TrashView()
         case .salesMonth(let month): SalesMonthView(month: month)
+        case .salesDay(let day): SalesDayView(day: day)
         }
     }
 }
@@ -607,6 +608,8 @@ struct BarChart: View {
     let labelEveryBar: Bool
     /// Mỗi cột là một tháng (ngày đầu tháng): nhãn "T11" thay cho thứ trong tuần.
     var monthly = false
+    /// Hiện nhãn dạng "1/12" kể cả khi `labelEveryBar == true` (dùng cho khoảng ngày tự chọn 2–8 ngày).
+    var shortDateAxis = false
     @Binding var selected: Int?
     /// Chạm lại cột đang chọn thì gọi hàm này (mở trang của tháng đó).
     var onOpen: ((Int) -> Void)? = nil
@@ -675,10 +678,11 @@ struct BarChart: View {
     }
 
     /// Nửa bề rộng nhãn số tiền, để nhãn ở cột sát mép không bị cắt.
-    private var valueEdge: CGFloat { !labelEveryBar ? 45 : monthly ? 28 : 20 }
+    private var valueEdge: CGFloat { !labelEveryBar ? 45 : (monthly || shortDateAxis) ? 28 : 20 }
 
     private func axisLabel(_ d: Date) -> String {
         if monthly { return "T\(Calendar.current.component(.month, from: d))" }
+        if shortDateAxis { return shortDate(d) }
         return labelEveryBar ? weekdayLabel(d) : shortDate(d)
     }
 

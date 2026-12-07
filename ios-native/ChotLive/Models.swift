@@ -369,7 +369,7 @@ func monthStart(_ d: Date) -> Date {
     Calendar.current.dateInterval(of: .month, for: d)?.start ?? Calendar.current.startOfDay(for: d)
 }
 
-/// Số liệu doanh thu của một tháng hoặc một năm (trang Doanh thu theo tháng).
+/// Số liệu doanh thu của một tháng, một năm hoặc một khoảng ngày (trang Doanh thu theo tháng).
 struct SalesSummary {
     struct TopCustomer {
         var customer: Customer
@@ -385,6 +385,22 @@ struct SalesSummary {
     var daysSold = 0
     /// Khách theo tiền mua giảm dần.
     var top: [TopCustomer] = []
+}
+
+/// Dòng doanh thu của một ngày trong bảng "Chi tiết từng ngày".
+struct SalesDayRow: Equatable {
+    var day: Date
+    var revenue: Int
+    var orders: Int
+    var customers: Int
+}
+
+/// Một đơn có món chốt trong ngày đang xem (trang Đơn theo ngày mở từ bảng Chi tiết từng ngày).
+struct SalesDayOrder {
+    var order: Order
+    var dayAmount: Int
+    var dayItems: Int
+    var latestOnDay: Date
 }
 
 struct DeliveryAddress: Codable, Equatable {

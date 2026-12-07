@@ -606,3 +606,45 @@ dialog.dialog-center .modal-content-card { border: 1px solid var(--line); border
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
+
+/* ---------- Doanh thu theo tháng & từng ngày (Web) ---------- */
+.sales-month-clickable { cursor: pointer; transition: border-color .15s ease, transform .12s ease; }
+.sales-month-clickable:hover { border-color: var(--accent); }
+.sales-month-clickable .stat-box-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.sales-month-modal-card { max-width: 520px; width: min(520px, 94vw); max-height: 88dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.sales-month-stepper { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 6px; }
+.sales-step-btn { width: 40px; height: 40px; border-radius: 11px; border: 0; background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; flex: none; }
+.sales-step-btn:disabled { opacity: .38; cursor: default; }
+.sales-step-center { flex: 1; background: transparent; border: 0; text-align: center; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 2px; }
+.sales-step-center strong { font-size: 16px; font-weight: 800; }
+.sales-step-center span { font-size: 11.5px; color: var(--sub); font-weight: 600; }
+.sales-month-chips { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.sales-month-chips::-webkit-scrollbar { display: none; }
+.sales-mchip { flex: none; height: 34px; padding: 0 13px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.sales-mchip.active { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 800; }
+.sales-mchip.pick-date { border-color: var(--accent); color: var(--accent); }
+.sales-mchip.pick-date.active { color: #111; }
+.sales-month-hero { padding: 16px 18px; border-radius: 20px; }
+.sales-range-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sales-range-stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 9px 11px; }
+.sales-range-stat small { display: block; font-size: 11px; color: var(--sub); font-weight: 600; margin-bottom: 2px; }
+.sales-range-stat b { font-size: 17px; font-weight: 800; }
+.sales-range-stat em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--accent); }
+.sales-daily-card, .sales-top-card { padding: 12px 14px; border-radius: 18px; }
+.sales-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.sales-card-head b { font-size: 14px; font-weight: 800; }
+.sales-card-head small { font-size: 11.5px; color: var(--sub); font-weight: 600; }
+.sales-day-row { width: 100%; background: transparent; border: 0; border-top: 1px solid var(--line); padding: 9px 0; display: flex; align-items: center; gap: 8px; color: var(--ink); font-family: inherit; cursor: pointer; text-align: left; }
+.sales-day-row:first-child { border-top: 0; }
+.sales-day-row.empty { opacity: .5; cursor: default; }
+.sales-day-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.sales-day-row.empty .sales-day-dot { background: var(--line); }
+.sales-day-label { font-size: 13px; font-weight: 700; width: 78px; flex: none; }
+.sales-day-meta { font-size: 12px; color: var(--sub); font-weight: 600; flex: 1; }
+.sales-day-amt { font-size: 13.5px; font-weight: 800; }
+.sales-top-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.sales-top-row:first-child { border-top: 0; }
+.sales-top-rank { width: 26px; height: 26px; border-radius: 50%; background: var(--bg); color: var(--sub); font-size: 11.5px; font-weight: 800; display: grid; place-items: center; flex: none; }
+.sales-top-name { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sales-top-cnt { font-size: 11.5px; color: var(--sub); font-weight: 600; }
+.sales-top-amt { font-weight: 800; }

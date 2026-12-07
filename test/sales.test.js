@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { computeSales } from '../public/js/sales.js';
+import { computeSales, computeRangeSales } from '../public/js/sales.js';
 
 // Giữa tháng, giờ địa phương, để dễ tính cùng kỳ tháng trước.
 const NOW = new Date(2026, 10, 7, 15, 0, 0).getTime();
@@ -147,4 +147,46 @@ test('dữ liệu thiếu hay sai không làm hỏng màn hình doanh số', () 
   const s = computeSales([null, { id: 'x' }, { id: 'y', ts: 'abc', items: 5 }, { id: 'z', ts: NOW, total: 'abc', items: [null] }], { now: NOW, sessions: [null] });
   assert.equal(s.todayRevenue, 0);
   assert.deepEqual(computeSales(undefined, { now: NOW }).days.length, 7);
+});
+
+test('computeRangeSales: chọn khoảng ngày vắt qua 2 tháng (22/11 -> 07/12) khớp tổng tiền và từng ngày', () => {
+  const dec8 = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const spanOrder = {
+    id: 'o-span',
+    uniqueId: 'thuha',
+    nickname: 'Thu Hà',
+    status: 'printed',
+    ts: new Date(2026, 11, 2, 20).getTime(),
+    total: 550000,
+    items: [
+      { id: 'i1', price: 200000, qty: 2, ts: new Date(2026, 10, 29, 19).getTime() },
+      { id: 'i2', price: 150000, qty: 1, ts: new Date(2026, 11, 2, 20).getTime() }
+    ]
+  };
+  const dec5Order = order({
+    id: 'o-dec5',
+    uniqueId: 'minhanh',
+    nickname: 'Minh Anh',
+    ts: new Date(2026, 11, 5, 21).getTime(),
+    total: 320000
+  });
+
+  const res = computeRangeSales([spanOrder, dec5Order], {
+    startTs: new Date(2026, 10, 22, 10).getTime(),
+    endTs: new Date(2026, 11, 7, 10).getTime(),
+    now: dec8
+  });
+
+  assert.equal(res.spanDays, 16);
+  assert.equal(res.revenue, 400000 + 150000 + 320000);
+  assert.equal(res.dailyRows.length, 16);
+  assert.equal(res.dailyRows[0].label, '07/12');
+  assert.equal(res.dailyRows[15].label, '22/11');
+  assert.equal(res.dailyRows.reduce((s, r) => s + r.revenue, 0), res.revenue);
+  assert.equal(res.daysSold, 3);
+
+  const rowDec2 = res.dailyRows.find((r) => r.label === '02/12');
+  assert.equal(rowDec2.revenue, 150000);
+  assert.equal(rowDec2.orders, 1);
+  assert.equal(rowDec2.customers, 1);
 });

@@ -317,6 +317,7 @@ fun BarChart(
     labelEveryBar: Boolean,
     modifier: Modifier,
     monthly: Boolean = false,
+    shortDateAxis: Boolean = false,
     selected: Int? = null,
     onSelect: (Int) -> Unit = {},
     onOpen: ((Int) -> Unit)? = null,
@@ -336,7 +337,7 @@ fun BarChart(
         val column = (w - inset * 2) / maxOf(data.size, 1)
         val barWidth = if (data.size > 10) maxOf(column - 3.dp, 2.dp) else minOf(29.dp, column - 8.dp)
         // Nửa bề rộng nhãn số tiền, để nhãn ở cột sát mép không bị cắt.
-        val valueEdge = if (!labelEveryBar) 45.dp else if (monthly) 28.dp else 20.dp
+        val valueEdge = if (!labelEveryBar) 45.dp else if (monthly || shortDateAxis) 28.dp else 20.dp
         Canvas(Modifier.fillMaxSize().pointerInput(data, sel, onOpen) {
             detectTapGestures { pos ->
                 if (data.isEmpty()) return@detectTapGestures
@@ -373,7 +374,12 @@ fun BarChart(
                 }
             }
             if (labelEveryBar || i % 5 == 4 || isLast) {
-                val label = if (monthly) "T${day.monthValue}" else if (labelEveryBar) weekdayLabel(day) else shortDate(day)
+                val label = when {
+                    monthly -> "T${day.monthValue}"
+                    shortDateAxis -> shortDate(day)
+                    labelEveryBar -> weekdayLabel(day)
+                    else -> shortDate(day)
+                }
                 Box(Modifier.offset(x = cx - 30.dp, y = top + plot + 6.dp).width(60.dp), contentAlignment = Alignment.Center) {
                     T(label, if (labelEveryBar && data.size <= 8) 12f else 10f,
                         if (isSel) BV.BOLD else BV.MEDIUM, if (isSel) C.ink else C.muted, maxLines = 1)

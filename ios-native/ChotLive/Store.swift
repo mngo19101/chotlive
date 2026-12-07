@@ -855,6 +855,94 @@ final class Store: ObservableObject {
         return first.map(monthStart)
     }
 
+    /// Các ngày (0 giờ) có ít nhất một món có giá > 0 (dùng đánh dấu chấm trên lịch chọn ngày doanh thu).
+    var saleDays: Set<Date> {
+        let cal = Calendar.current
+        var out = Set<Date>()
+        for c in customers {
+            for it in c.items where it.lineTotal > 0 {
+                out.insert(cal.startOfDay(for: it.ts))
+            }
+        }
+        return out
+    }
+
+    /// Doanh thu từng tháng nằm trong khoảng [startDay, endDay], chỉ cộng các món thuộc đúng khoảng ngày đã chọn.
+    func monthlyRevenuesClipped(from startDay: Date, through endDay: Date) -> [(Date, Int)] {
+        let cal = Calendar.current
+        let s = cal.startOfDay(for: startDay)
+        let e = cal.startOfDay(for: endDay)
+        guard e >= s else { return [] }
+        let afterEnd = cal.date(byAdding: .day, value: 1, to: e) ?? e
+        var totals: [Date: Int] = [:]
+        for c in customers {
+            for it in c.items where it.ts >= s && it.ts < afterEnd {
+                totals[monthStart(it.ts), default: 0] += it.lineTotal
+            }
+        }
+        var targets: [Date] = []
+        var cur = monthStart(s)
+        let lastM = monthStart(e)
+        while cur <= lastM {
+            targets.append(cur)
+            guard let next = cal.date(byAdding: .month, value: 1, to: cur), next > cur else { break }
+            cur = next
+        }
+        return targets.map { ($0, totals[$0] ?? 0) }
+    }
+
+    /// Bảng chi tiết từng ngày từ `startDay` tới `endDay` (giới hạn tới hôm nay), sắp mới nhất lên đầu.
+    /// Tiền, số đơn và số khách mỗi ngày khớp với `salesSummary(from:to:)`.
+    func salesDailyRows(from startDay: Date, through endDay: Date, now: Date = Clock.now) -> [SalesDayRow] {
+        let cal = Calendar.current
+        let s = cal.startOfDay(for: startDay)
+        let e = min(cal.startOfDay(for: endDay), cal.startOfDay(for: now))
+        guard e >= s else { return [] }
+        let afterEnd = cal.date(byAdding: .day, value: 1, to: e) ?? e
+        var rev: [Date: Int] = [:]
+        var custs: [Date: Set<String>] = [:]
+        var ords: [Date: Set<String>] = [:]
+        for c in customers {
+            for it in c.items where it.ts >= s && it.ts < afterEnd {
+                let d = cal.startOfDay(for: it.ts)
+                rev[d, default: 0] += it.lineTotal
+                custs[d, default: []].insert(c.id)
+                let g = it.groupId ?? "day-\(Int(d.timeIntervalSince1970))"
+                ords[d, default: []].insert("\(c.id)|\(g)")
+            }
+        }
+        var days: [Date] = []
+        var cur = s
+        while cur <= e {
+            days.append(cur)
+            guard let next = cal.date(byAdding: .day, value: 1, to: cur), next > cur else { break }
+            cur = next
+        }
+        return days.reversed().map { d in
+            SalesDayRow(day: d, revenue: rev[d] ?? 0, orders: ords[d]?.count ?? 0, customers: custs[d]?.count ?? 0)
+        }
+    }
+
+    /// Các đơn có món chốt trong ngày `day`, mới nhất lên đầu.
+    func salesOrders(on day: Date) -> [SalesDayOrder] {
+        let cal = Calendar.current
+        let s = cal.startOfDay(for: day)
+        let e = cal.date(byAdding: .day, value: 1, to: s) ?? s
+        var out: [SalesDayOrder] = []
+        for c in customers {
+            guard c.items.contains(where: { $0.ts >= s && $0.ts < e }) else { continue }
+            for o in orders(of: c) {
+                let its = o.items.filter { $0.ts >= s && $0.ts < e }
+                guard !its.isEmpty else { continue }
+                let amount = its.reduce(0) { $0 + $1.lineTotal }
+                let qty = its.reduce(0) { $0 + max($1.qty, 1) }
+                let latest = its.map(\.ts).max() ?? s
+                out.append(SalesDayOrder(order: o, dayAmount: amount, dayItems: qty, latestOnDay: latest))
+            }
+        }
+        return out.sorted { $0.latestOnDay > $1.latestOnDay }
+    }
+
     /// Số liệu một khoảng [start, end): tổng tiền, số đơn, số khách, khách mua nhiều nhất.
     /// Đơn đếm như tab Đơn hàng: các món cùng groupId của 1 khách (dữ liệu cũ: cùng ngày) là 1 đơn.
     func salesSummary(from start: Date, to end: Date) -> SalesSummary {

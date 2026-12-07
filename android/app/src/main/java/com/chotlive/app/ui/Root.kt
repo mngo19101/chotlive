@@ -102,6 +102,8 @@ sealed interface Route {
     data object Trash : Route
     /** Doanh số › Doanh thu theo tháng; `month` là ngày đầu tháng mở trang. */
     data class SalesMonth(val month: java.time.LocalDate) : Route
+    /** Danh sách đơn có món chốt trong một ngày; mở từ bảng Chi tiết từng ngày. */
+    data class SalesDay(val day: java.time.LocalDate) : Route
 }
 
 class PathEntry(val key: Long, val route: Route)
@@ -344,6 +346,7 @@ private fun Destination(route: Route) {
         Route.Appearance -> AppearanceScreen()
         Route.Trash -> TrashScreen()
         is Route.SalesMonth -> SalesMonthScreen(route.month)
+        is Route.SalesDay -> SalesDayScreen(route.day)
         Route.Vtp -> VtpConnectScreen()
         Route.VtpDraft -> VtpConnectScreen(focusDraft = true)
     }

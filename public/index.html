@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/app.css?v=8" />
+  <link rel="stylesheet" href="/css/app.css?v=9" />
   <script src="/js/theme.js"></script>
 </head>
 <body>
@@ -179,8 +179,8 @@
             <div class="stat-box-number" id="sales-today-guests">0</div>
             <div class="stat-box-sub orange" id="sales-new-guests-sub">0 khách mới</div>
           </div>
-          <div class="stat-white-box">
-            <div class="stat-box-top"><span id="sales-month-label">Doanh thu tháng</span></div>
+          <div class="stat-white-box sales-month-clickable" id="btn-open-sales-month" role="button" tabindex="0" title="Xem doanh thu theo tháng và từng ngày">
+            <div class="stat-box-top"><span id="sales-month-label">Doanh thu tháng</span><svg class="ic sm"><use href="#i-next"/></svg></div>
             <div class="stat-box-number" id="sales-month-revenue">0 đ</div>
             <div class="stat-box-sub green" id="sales-month-growth"></div>
           </div>
@@ -1294,8 +1294,56 @@
     </div>
   </dialog>
 
+  <!-- ================== DOANH THU THEO THÁNG & TỪNG NGÀY ================== -->
+  <dialog class="app-modal-dialog bottom-sheet-dialog dialog-center" id="modal-sales-month">
+    <div class="modal-content-card sales-month-modal-card">
+      <div class="sheet-drag-handle" aria-hidden="true"></div>
+      <button class="btn-modal-close" data-close-dialog aria-label="Đóng">×</button>
+      <h2 class="modal-title-main">Doanh thu theo tháng</h2>
+
+      <div class="sales-month-stepper">
+        <button type="button" class="sales-step-btn" id="btn-sales-period-prev" aria-label="Lùi kỳ trước"><svg class="ic"><use href="#i-back"/></svg></button>
+        <button type="button" class="sales-step-center" id="btn-sales-period-center" title="Chạm để chọn ngày">
+          <strong id="sales-period-title">Tháng 12 · 2026</strong>
+          <span id="sales-period-sub">1/12 – 8/12 · đến hôm nay</span>
+        </button>
+        <button type="button" class="sales-step-btn" id="btn-sales-period-next" aria-label="Tiến kỳ sau"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+
+      <div class="sales-month-chips" id="sales-month-chips"></div>
+
+      <div class="hero-revenue-card sales-month-hero">
+        <div class="hero-rev-label" id="sales-range-hero-label">Tổng doanh thu</div>
+        <div class="hero-rev-amount" id="sales-range-hero-amount">0 đ</div>
+        <div class="hero-growth-row" id="sales-range-hero-growth"></div>
+      </div>
+
+      <div class="sales-range-stats">
+        <div class="sales-range-stat"><small>Đơn chốt</small><b id="sales-range-orders">0</b></div>
+        <div class="sales-range-stat"><small>Khách</small><div><b id="sales-range-guests">0</b> <em id="sales-range-new"></em></div></div>
+        <div class="sales-range-stat"><small>TB / ngày bán</small><b id="sales-range-avg">0</b></div>
+      </div>
+
+      <div class="clean-white-card sales-daily-card" id="sales-daily-card" hidden>
+        <div class="sales-card-head">
+          <b id="sales-daily-heading">Chi tiết từng ngày</b>
+          <small>Chạm ngày để lọc đơn</small>
+        </div>
+        <div class="sales-daily-list" id="sales-daily-list"></div>
+      </div>
+
+      <div class="clean-white-card sales-top-card" id="sales-top-card">
+        <div class="sales-card-head">
+          <b>Khách mua nhiều nhất</b>
+          <small id="sales-top-scope"></small>
+        </div>
+        <div class="sales-top-list" id="sales-top-list"></div>
+      </div>
+    </div>
+  </dialog>
+
   <div class="toast-web-box" id="web-toast-box" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=7"></script>
+  <script type="module" src="/js/app.js?v=8"></script>
 </body>
 </html>

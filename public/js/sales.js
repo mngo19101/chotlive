@@ -137,3 +137,125 @@ export function computeSales(orders = [], { now = Date.now(), sessions = [] } = 
     periods
   };
 }
+
+/**
+ * Tính doanh thu chi tiết cho một khoảng ngày bất kỳ [startDay, endDay] (tính cả hai đầu, giờ thiết bị),
+ * dùng cho hộp thoại "Doanh thu theo tháng & từng ngày" khi bấm vào thẻ Doanh thu tháng trên Web.
+ */
+export function computeRangeSales(orders = [], { startTs, endTs, now = Date.now() } = {}) {
+  const today = startOfDay(now);
+  const rawStart = startOfDay(Number(startTs) || today);
+  const rawEnd = startOfDay(Number(endTs) || rawStart);
+  const lo = Math.min(rawStart, rawEnd);
+  const hi = Math.max(rawStart, rawEnd);
+  const clampedHi = Math.min(hi, today);
+  const afterHi = addDays(hi, 1);
+
+  const list = (Array.isArray(orders) ? orders : []).filter(Boolean);
+  const perOrder = list.map((order) => ({ order, events: moneyEvents(order) }));
+
+  const firstSeen = new Map();
+  let earliestTs = null;
+  for (const { order, events } of perOrder) {
+    const key = customerKeyOf(order);
+    for (const e of events) {
+      if (earliestTs === null || e.ts < earliestTs) earliestTs = e.ts;
+      if (key && (!firstSeen.has(key) || e.ts < firstSeen.get(key))) firstSeen.set(key, e.ts);
+    }
+  }
+
+  let revenue = 0;
+  let prevRevenue = 0;
+  let spanDays = 0;
+  for (let cur = lo; cur <= hi; cur = addDays(cur, 1)) spanDays += 1;
+  const prevLo = addDays(lo, -spanDays);
+
+  const dayRev = new Map();
+  const dayOrders = new Map();
+  const dayGuests = new Map();
+  const topMap = new Map();
+  const rangeGuests = new Set();
+  let orderCount = 0;
+
+  for (let idx = 0; idx < perOrder.length; idx += 1) {
+    const { order, events } = perOrder[idx];
+    const key = customerKeyOf(order);
+    const oid = String(order.id || idx);
+    let inRangeOrder = false;
+    let orderRangeAmt = 0;
+
+    for (const e of events) {
+      if (e.ts >= prevLo && e.ts < lo) prevRevenue += e.amount;
+      if (e.ts >= lo && e.ts < afterHi) {
+        revenue += e.amount;
+        orderRangeAmt += e.amount;
+        inRangeOrder = true;
+        const d = startOfDay(e.ts);
+        dayRev.set(d, (dayRev.get(d) || 0) + e.amount);
+        if (!dayOrders.has(d)) dayOrders.set(d, new Set());
+        dayOrders.get(d).add(oid);
+        if (key) {
+          rangeGuests.add(key);
+          if (!dayGuests.has(d)) dayGuests.set(d, new Set());
+          dayGuests.get(d).add(key);
+        }
+      }
+    }
+
+    if (inRangeOrder) {
+      orderCount += 1;
+      const tKey = key || `order:${oid}`;
+      const curTop = topMap.get(tKey) || {
+        key: tKey,
+        name: String(order.receiver || order.nickname || order.uniqueId || 'Khách').trim() || 'Khách',
+        uniqueId: String(order.uniqueId || '').trim(),
+        total: 0,
+        orders: 0
+      };
+      curTop.total += orderRangeAmt;
+      curTop.orders += 1;
+      topMap.set(tKey, curTop);
+    }
+  }
+
+  const dailyRows = [];
+  if (clampedHi >= lo) {
+    for (let cur = lo; cur <= clampedHi; cur = addDays(cur, 1)) {
+      const dt = new Date(cur);
+      dailyRows.push({
+        dayTs: cur,
+        weekday: WEEKDAY[dt.getDay()],
+        label: `${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)}`,
+        fullLabel: `${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)}/${dt.getFullYear()}`,
+        revenue: dayRev.get(cur) || 0,
+        orders: dayOrders.get(cur)?.size || 0,
+        customers: dayGuests.get(cur)?.size || 0
+      });
+    }
+  }
+  dailyRows.reverse();
+
+  const daysSold = dailyRows.filter((r) => r.revenue > 0).length;
+  const newCustomers = [...rangeGuests].filter((k) => {
+    const f = firstSeen.get(k);
+    return f != null && f >= lo && f < afterHi;
+  }).length;
+  const top = [...topMap.values()].sort((a, b) => b.total - a.total);
+
+  return {
+    startTs: lo,
+    endTs: hi,
+    spanDays,
+    revenue,
+    prevRevenue,
+    growthPct: growthPct(revenue, prevRevenue),
+    orders: orderCount,
+    customers: rangeGuests.size,
+    newCustomers,
+    daysSold,
+    avgPerSoldDay: daysSold > 0 ? Math.round(revenue / daysSold) : 0,
+    dailyRows,
+    top,
+    firstSaleMonthTs: earliestTs !== null ? new Date(new Date(earliestTs).getFullYear(), new Date(earliestTs).getMonth(), 1).getTime() : null
+  };
+}
