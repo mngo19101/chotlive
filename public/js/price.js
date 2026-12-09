@@ -17,21 +17,28 @@ export const stripAccents = (s) =>
   String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
 /**
- * Chữ dính liền trước số, bao nhiêu chữ cũng được, vẫn là mã: "l40", "m39", "cb200", "xl40", "size38", "mã150".
- * Chữ đó lại dính sau một số thì không ("8h30", "1m2", "2kg50").
- * Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
+ * Chữ dính liền trước hoặc sau số vẫn bắt được giá: "l40", "m39", "cb200", "30l", "30d", "30f", "30xl".
+ * Chữ kẹp giữa hai số thì không ("8h30", "1m2", "2kg50").
+ * Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2", "30lx2".
  * Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000.
  * Không tính khi số đó là số lượng hoặc một giá khác: "1tr 2 cái", "1tr 200k".
  * Giống regex của PriceParser trên app iPhone và Android.
  */
 const RE =
-  /(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))/g;
+  /(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))/g;
 
 /**
  * Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". "mã" có luật riêng (CODE_BEFORE).
  * Giống NOT_CODE_WORD của app iPhone và Android.
  */
 const NOT_CODE_WORD = /^(?:ma|chot|lay|mua|gia|order|ship)$/;
+
+/**
+ * Chữ dính liền sau số mà không thuộc mã (câu hỏi, tiếng đệm, đơn vị đếm): "30không", "150nha", "150cái".
+ * Giống NOT_CODE_TAIL của app iPhone và Android.
+ */
+const NOT_CODE_TAIL =
+  /^(?:khong|ko|sao|bn|gi|vay|ha|nha|nhe|shop|oi|cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon)$/;
 
 /**
  * Các chữ dính liền ngay trước vị trí cuối của `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì ''.
@@ -42,6 +49,20 @@ function codeLetters(before) {
   while (i > 0 && before[i - 1] >= 'a' && before[i - 1] <= 'z') i--;
   const word = before.slice(i);
   return NOT_CODE_WORD.test(word) ? '' : word;
+}
+
+/**
+ * Các chữ dính liền ngay ở đầu `after` và thuộc mã/đuôi giá: "l" trong "30|l", "f" trong "30|f", "l" trong "30|lx2".
+ * Riêng "x2" / "x 2" là số lượng nên trả ''. Giống codeTail của app iPhone và Android.
+ */
+function codeTail(after) {
+  if (/^x\s?\d/.test(after)) return '';
+  if (/^[a-z]x\s?\d/.test(after)) return after[0];
+  let i = 0;
+  while (i < after.length && after[i] >= 'a' && after[i] <= 'z') i++;
+  if (!i || (after[i] >= '0' && after[i] <= '9')) return '';
+  const word = after.slice(0, i);
+  return NOT_CODE_TAIL.test(word) ? '' : word;
 }
 
 /**
@@ -128,7 +149,8 @@ function priceTokens(s, opts = {}) {
     if (isMention(lead)) continue;
     // Từ hai chữ trở lên dính số 0 đứng đầu là số thứ tự mã hàng, không phải giá: "MH01", "VE01". "B03" vẫn là 3k như trước.
     if (codeLetters(lead).length >= 2 && digitsOnly.startsWith('0')) continue;
-    if (isSizeOrQty(s, m.index, m.index + rawMatch.length, rawNum, unit)) continue;
+    const rawEnd = m.index + rawMatch.length;
+    if (isSizeOrQty(s, m.index, rawEnd, rawNum, unit)) continue;
     // Chữ đứng trước một chữ số là số lượng/size, không phải giá: "x2", "s2", "mix2", "x 2".
     if (!unit && /^\d$/.test(rawNum) && (codeLetters(lead) || SPACED_LETTER_BEFORE.test(lead))) continue;
 
@@ -152,7 +174,8 @@ function priceTokens(s, opts = {}) {
     }
     v = Math.round(v);
     if (v < minPrice || v > maxPrice) continue;
-    found.push({ index: m.index, end: m.index + rawMatch.length, match: rawMatch, price: v });
+    const tail = unit ? '' : codeTail(s.slice(rawEnd));
+    found.push({ index: m.index, end: rawEnd + tail.length, match: rawMatch + tail, price: v });
   }
   return found;
 }

@@ -120,6 +120,24 @@ class PriceParserTest {
         assertEquals(listOf("cb200"), PriceParser.segments("chốt cb200").filter { it.isCode }.map { it.text })
     }
 
+    /** Cùng danh sách với TRAILING_LETTER_VECTORS của test/price.test.js. */
+    private val trailingLetter = listOf(
+        "30l" to 30000, "30L" to 30000, "30d" to 30000, "30đ" to 30000, "30f" to 30000, "30F" to 30000,
+        "30s" to 30000, "30xl" to 30000, "chốt 30l" to 30000, "lấy 30f" to 30000, "30đen" to 30000, "30trắng" to 30000,
+        "30 cuộn" to 0, "50kg" to 0, "lấy 2cái" to 0, "150.000f" to 150000, "2.500l" to 2500000,
+        "30lx2" to 30000, "150nha" to 150000, "30không" to 30000, "12h30" to 0, "1.5m2" to 0,
+    )
+
+    @Test
+    fun lettersAfterNumberArePrices() {
+        for ((text, price) in trailingLetter) assertEquals(text, price, PriceParser.parse(text))
+        for (text in listOf("30l", "30L", "30d", "30f", "30xl", "30l, 40f", "30lx2")) assertTrue(text, PriceParser.isOnlyCodes(text))
+        for (text in listOf("30không", "150nha", "150cái", "50kg")) assertFalse(text, PriceParser.isOnlyCodes(text))
+        assertEquals(listOf(30000, 40000), PriceParser.orderTokens("30l, 40f").map { it.price })
+        assertEquals(listOf(30000, 50000), PriceParser.orderTokens("Chốt 30l với 50f").map { it.price })
+        assertEquals(listOf("30l"), PriceParser.segments("chốt 30l").filter { it.isCode }.map { it.text })
+    }
+
     @Test
     fun sizeAndQuantityAreNotPrices() {
         for ((text, price) in sizeQty) assertEquals(text, price, PriceParser.parse(text))

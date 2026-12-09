@@ -2,13 +2,13 @@ import Foundation
 
 /// Bắt giá từ bình luận (port từ public/js/price.js). "59" -> 59.000, "5k" -> 5.000, "1tr2" -> 1.200.000.
 enum PriceParser {
-    /// Chữ dính liền trước số, bao nhiêu chữ cũng được, vẫn là mã: "l40", "m39", "cb200", "xl40", "size38", "mã150".
-    /// Chữ đó lại dính sau một số thì không ("8h30", "1m2", "2kg50").
-    /// Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
+    /// Chữ dính liền trước hoặc sau số vẫn bắt được giá: "l40", "m39", "cb200", "30l", "30d", "30f", "30xl".
+    /// Chữ kẹp giữa hai số thì không ("8h30", "1m2", "2kg50").
+    /// Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2", "30lx2".
     /// Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
     /// trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js.
     private static let regex = try! NSRegularExpression(
-        pattern: #"(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"#
+        pattern: #"(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))"#
     )
     private static let grouped = try! NSRegularExpression(pattern: #"^\d{1,3}(?:[.,]\d{3})+$"#)
     /// Số điện thoại Việt Nam (0… hoặc +84…), kể cả viết tách: "0912 345 678", "098.812.3456".
@@ -59,6 +59,13 @@ enum PriceParser {
 
     /// Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". Giống NOT_CODE_WORD của public/js/price.js.
     private static let notCodeWords: Set<String> = ["ma", "chot", "lay", "mua", "gia", "order", "ship"]
+    /// Chữ dính liền sau số mà không thuộc mã (câu hỏi, tiếng đệm, đơn vị đếm). Giống NOT_CODE_TAIL của public/js/price.js.
+    private static let notCodeTails: Set<String> = [
+        "khong", "ko", "sao", "bn", "gi", "vay", "ha", "nha", "nhe", "shop", "oi",
+        "cai", "chiec", "doi", "bo", "hop", "set", "kg", "sp", "goi", "cap", "chai", "tui", "lo", "cuon"
+    ]
+    private static let timesAfter = try! NSRegularExpression(pattern: #"^x\s?\d"#)
+    private static let letterTimesAfter = try! NSRegularExpression(pattern: #"^[a-z]x\s?\d"#)
 
     /// Các chữ dính liền ngay trước cuối `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì "".
     /// Giống codeLetters của public/js/price.js.
@@ -70,6 +77,28 @@ enum PriceParser {
         }
         let s = String(word)
         return notCodeWords.contains(s) ? "" : s
+    }
+
+    /// Các chữ dính liền ngay ở đầu `after` và thuộc mã/đuôi giá: "l" trong "30|l", "f" trong "30|f".
+    /// Giống codeTail của public/js/price.js.
+    private static func codeTail(_ after: String) -> String {
+        if has(timesAfter, after) { return "" }
+        if has(letterTimesAfter, after), let first = after.first { return String(first) }
+        var word = String.UnicodeScalarView()
+        var iter = after.unicodeScalars.makeIterator()
+        var nextScalar: UnicodeScalar?
+        while let u = iter.next() {
+            if u.value >= 97 && u.value <= 122 {
+                word.append(u)
+            } else {
+                nextScalar = u
+                break
+            }
+        }
+        if word.isEmpty { return "" }
+        if let n = nextScalar, n.value >= 48 && n.value <= 57 { return "" }
+        let s = String(word)
+        return notCodeTails.contains(s) ? "" : s
     }
 
     /// Số nằm trong một tên được tag: "@maily3983", "@ngoc_anh95". "@30" không có chữ nên vẫn là giá.
@@ -164,8 +193,11 @@ enum PriceParser {
             }
             v = v.rounded()
             if v < minPrice || v > maxPrice { continue }
-            // Chữ dính liền là một phần của mã: "cb200" ghi "CB200".
-            found.append(Token(range: m.range, code: letters.uppercased() + rawNum + unit + trail, price: Int(v)))
+            let rawEnd = m.range.location + m.range.length
+            let tail = unit.isEmpty ? codeTail(ns.substring(from: rawEnd)) : ""
+            let range = NSRange(location: m.range.location, length: m.range.length + (tail as NSString).length)
+            // Chữ dính liền là một phần của mã: "cb200" ghi "CB200", "30l" ghi "30l".
+            found.append(Token(range: range, code: letters.uppercased() + rawNum + unit + trail + tail, price: Int(v)))
         }
         return found
     }

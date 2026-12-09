@@ -172,6 +172,42 @@ test('nhiều chữ dính liền số là mã ("cb200"), trừ "MH01" và tên �
   assert.equal(name('chốt áo cb200'), 'Áo cb200');
 });
 
+// Chữ dính liền sau số ("30l", "30d", "30f", "30xl"...): bắt giá từ phần số, không đọc nhầm "30trắng"/"30 cuộn" thành triệu hay "50kg" thành giá.
+// Android (LogicTest.kt) và iOS (PriceParserTests.swift) giữ đúng danh sách này.
+const TRAILING_LETTER_VECTORS = [
+  ['30l', 30000],
+  ['30L', 30000],
+  ['30d', 30000],
+  ['30đ', 30000],
+  ['30f', 30000],
+  ['30F', 30000],
+  ['30s', 30000],
+  ['30xl', 30000],
+  ['chốt 30l', 30000],
+  ['lấy 30f', 30000],
+  ['30đen', 30000],
+  ['30trắng', 30000],
+  ['30 cuộn', null],
+  ['50kg', null],
+  ['lấy 2cái', null],
+  ['150.000f', 150000],
+  ['2.500l', 2500000],
+  ['30lx2', 30000],
+  ['150nha', 150000],
+  ['30không', 30000],
+  ['12h30', null],
+  ['1.5m2', null],
+];
+
+test('chữ dính liền sau số vẫn bắt giá ("30l", "30d", "30f")', () => {
+  for (const [text, v] of TRAILING_LETTER_VECTORS) assert.equal(parsePrice(text), v, text);
+  for (const text of ['30l', '30L', '30d', '30f', '30xl', '30l, 40f', '30lx2']) assert.equal(isOnlyCodes(text), true, text);
+  for (const text of ['30không', '150nha', '150cái', '50kg']) assert.equal(isOnlyCodes(text), false, text);
+  const name = (text) => price.extractProductInfo(text, parsePrice(text)).productName;
+  assert.equal(name('chốt áo 30l'), 'Áo');
+  assert.equal(name('chốt áo 150nha'), 'Áo');
+});
+
 test('BL-14a: ô sửa giá món đọc giá như ô Tạo đơn (nhân hệ số, nhận k, nhóm nghìn)', () => {
   for (const [text, v] of [['150', 150000], ['150k', 150000], ['150.000đ', 150000], ['1.5tr', 1500000]])
     assert.equal(price.parsePriceInput(text, 1000), v, text);

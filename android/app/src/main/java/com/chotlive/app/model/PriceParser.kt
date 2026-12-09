@@ -5,13 +5,13 @@ import kotlin.math.roundToLong
 
 /** Bắt giá từ bình luận (port từ public/js/price.js). "59" -> 59.000, "5k" -> 5.000, "1tr2" -> 1.200.000. */
 object PriceParser {
-    /** Chữ dính liền trước số, bao nhiêu chữ cũng được, vẫn là mã: "l40", "m39", "cb200", "xl40", "size38", "mã150".
-     *  Chữ đó lại dính sau một số thì không ("8h30", "1m2", "2kg50").
-     *  Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2" là 150k.
+    /** Chữ dính liền trước hoặc sau số vẫn bắt được giá: "l40", "m39", "cb200", "30l", "30d", "30f", "30xl".
+     *  Chữ kẹp giữa hai số thì không ("8h30", "1m2", "2kg50").
+     *  Giá có thể dính "x" số lượng phía sau: "150kx2", "150x2", "30lx2".
      *  Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
      *  trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js. */
     private val regex = Regex(
-        """(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z\d])|(?=x\s?\d))"""
+        """(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))"""
     )
     private val grouped = Regex("""^\d{1,3}(?:[.,]\d{3})+$""")
     private val marks = Regex("""\p{Mn}+""")
@@ -54,12 +54,30 @@ object PriceParser {
 
     /** Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". Giống NOT_CODE_WORD của public/js/price.js. */
     private val notCodeWords = setOf("ma", "chot", "lay", "mua", "gia", "order", "ship")
+    /** Chữ dính liền sau số mà không thuộc mã (câu hỏi, tiếng đệm, đơn vị đếm). Giống NOT_CODE_TAIL của public/js/price.js. */
+    private val notCodeTails = setOf(
+        "khong", "ko", "sao", "bn", "gi", "vay", "ha", "nha", "nhe", "shop", "oi",
+        "cai", "chiec", "doi", "bo", "hop", "set", "kg", "sp", "goi", "cap", "chai", "tui", "lo", "cuon",
+    )
+    private val timesAfter = Regex("""^x\s?\d""")
+    private val letterTimesAfter = Regex("""^[a-z]x\s?\d""")
 
     /** Các chữ dính liền ngay trước cuối `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì "".
      *  Giống codeLetters của public/js/price.js. */
     private fun codeLetters(before: String): String {
         val word = before.takeLastWhile { it in 'a'..'z' }
         return if (word in notCodeWords) "" else word
+    }
+
+    /** Các chữ dính liền ngay ở đầu `after` và thuộc mã/đuôi giá: "l" trong "30|l", "f" trong "30|f".
+     *  Giống codeTail của public/js/price.js. */
+    private fun codeTail(after: String): String {
+        if (timesAfter.containsMatchIn(after)) return ""
+        if (letterTimesAfter.containsMatchIn(after)) return after.substring(0, 1)
+        val word = after.takeWhile { it in 'a'..'z' }
+        if (word.isEmpty()) return ""
+        if (word.length < after.length && after[word.length] in '0'..'9') return ""
+        return if (word in notCodeTails) "" else word
     }
 
     /** Số nằm trong một tên được tag: "@maily3983", "@ngoc_anh95". "@30" không có chữ nên vẫn là giá.
@@ -132,8 +150,10 @@ object PriceParser {
             }
             v = Math.round(v).toDouble()
             if (v < minPrice || v > maxPrice) continue
-            // Chữ dính liền là một phần của mã: "cb200" ghi "CB200".
-            found.add(Token(m.range.first, m.range.last + 1, letters.uppercase() + rawNum + unit + trail, v.roundToLong().toInt()))
+            val rawEnd = m.range.last + 1
+            val tail = if (unit.isEmpty()) codeTail(s.substring(rawEnd)) else ""
+            // Chữ dính liền là một phần của mã: "cb200" ghi "CB200", "30l" ghi "30l".
+            found.add(Token(m.range.first, rawEnd + tail.length, letters.uppercase() + rawNum + unit + trail + tail, v.roundToLong().toInt()))
         }
         return found
     }
