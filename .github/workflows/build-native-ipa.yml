@@ -7,6 +7,10 @@ on:
         description: 'Địa chỉ server gắn vào app, ví dụ https://ten-mien-cua-ban.vn (bỏ trống = dùng biến CHOTLIVE_SERVER_URL của repo)'
         required: false
         default: ''
+      runner:
+        description: 'Máy build macOS (dùng macos-15-intel khi cụm arm64 macos-latest quá tải)'
+        required: false
+        default: 'macos-latest'
   push:
     paths:
       - 'ios-native/**'
@@ -14,7 +18,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
 
