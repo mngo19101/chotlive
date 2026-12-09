@@ -25,7 +25,7 @@ export const stripAccents = (s) =>
  * Giống regex của PriceParser trên app iPhone và Android.
  */
 const RE =
-  /(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))/g;
+  /(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)|(?<=tr|ieu)(?![aeiouy])))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))/g;
 
 /**
  * Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". "mã" có luật riêng (CODE_BEFORE).
@@ -34,11 +34,11 @@ const RE =
 const NOT_CODE_WORD = /^(?:ma|chot|lay|mua|gia|order|ship)$/;
 
 /**
- * Chữ dính liền sau số mà không thuộc mã (câu hỏi, tiếng đệm, đơn vị đếm): "30không", "150nha", "150cái".
- * Giống NOT_CODE_TAIL của app iPhone và Android.
+ * Đuôi chữ dính liền sau số được coi là mã/size/phím gõ nhầm ("30l", "30f", "30xl", "30kl").
+ * Từ dài thông thường ("35tuổi", "30đẹp", "30không", "50cm") vẫn bắt giá nhưng không tự tính là chỉ ghi mã.
+ * Giống extraCodeTails của app iPhone và Android.
  */
-const NOT_CODE_TAIL =
-  /^(?:khong|ko|sao|bn|gi|vay|ha|nha|nhe|shop|oi|cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon)$/;
+const CODE_TAIL_WORD = /^(?:[a-z]|xs|x{1,3}l|kl|lk|df|fd)$/;
 
 /**
  * Các chữ dính liền ngay trước vị trí cuối của `before` và thuộc mã: "cb" trong "chốt cb|200". Không có thì ''.
@@ -62,7 +62,7 @@ function codeTail(after) {
   while (i < after.length && after[i] >= 'a' && after[i] <= 'z') i++;
   if (!i || (after[i] >= '0' && after[i] <= '9')) return '';
   const word = after.slice(0, i);
-  return NOT_CODE_TAIL.test(word) ? '' : word;
+  return CODE_TAIL_WORD.test(word) ? word : '';
 }
 
 /**
@@ -174,7 +174,7 @@ function priceTokens(s, opts = {}) {
     }
     v = Math.round(v);
     if (v < minPrice || v > maxPrice) continue;
-    const tail = unit ? '' : codeTail(s.slice(rawEnd));
+    const tail = codeTail(s.slice(rawEnd));
     found.push({ index: m.index, end: rawEnd + tail.length, match: rawMatch + tail, price: v });
   }
   return found;
@@ -259,8 +259,8 @@ export function formatPhone(p) {
   return p;
 }
 
-/** "350k x2", "x 3", "×2": chữ x số lượng sau giá, chỉ để bỏ khỏi tên món. */
-const TIMES_QTY_RE = /(?:^|[\s\dk])[x×]\s?(\d{1,2})(?!\d)/i;
+/** "350k x2", "30lx2", "x 3", "×2": chữ x số lượng sau giá, chỉ để bỏ khỏi tên món. */
+const TIMES_QTY_RE = /(?:^|[\s\d]|\d[a-z])[x×]\s?(\d{1,2})(?!\d)/i;
 
 /**
  * "x2" là số lượng khi bỏ nó đi vẫn còn nguyên giá: "150kx2", "x2 350k". Chỉ dùng để bỏ "x2" khỏi tên món.
@@ -283,11 +283,13 @@ export function extractProductInfo(comment = '', price = 0) {
   let str = text;
   const isQuestion = isInquiry(str);
 
-  // 1. Tìm số điện thoại (hỗ trợ dấu cách, dấu chấm, +84)
-  const phoneMatch = str.match(/(?:(?:\+|00)84|0)(?:[\s.-]*\d){9,10}/);
+  // 1. Tìm số điện thoại đúng 10 số di động hoặc 11 số cố định 02x (không nuốt chữ số đầu của giá đứng sau)
+  const phoneMatch = str.match(
+    /(?<!\d)(?:(?:\+|00)84[\s.-]{0,3}(?:2[\s.-]{0,3}\d|[13-9])|02[\s.-]{0,3}\d|0[13-9])(?:[\s.-]{0,3}\d){8}(?!\d)/
+  );
   let phone = '';
   if (phoneMatch) {
-    phone = phoneMatch[0].replace(/[\s.-]/g, '').replace(/^\+84/, '0');
+    phone = phoneMatch[0].replace(/[\s.-]/g, '').replace(/^(?:\+|00)84/, '0');
     str = str.replace(phoneMatch[0], '').replace(/(?:s[đd]t|sdt|phone|tel|alo)[:\s]*/gi, '');
   }
 

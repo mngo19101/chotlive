@@ -87,13 +87,18 @@ final class PriceParserTests: XCTestCase {
         ("30l", 30000), ("30L", 30000), ("30d", 30000), ("30đ", 30000), ("30f", 30000), ("30F", 30000),
         ("30s", 30000), ("30xl", 30000), ("chốt 30l", 30000), ("lấy 30f", 30000), ("30đen", 30000), ("30trắng", 30000),
         ("30 cuộn", 0), ("50kg", 0), ("lấy 2cái", 0), ("150.000f", 150000), ("2.500l", 2_500_000),
-        ("30lx2", 30000), ("150nha", 150000), ("30không", 30000), ("12h30", 0), ("1.5m2", 0),
+        ("30lx2", 30000), ("2trl", 2_000_000), ("1.5trnha", 1_500_000), ("1tr2l", 1_200_000), ("35tuổi", 35000), ("50cm", 50000),
+        ("150nha", 150000), ("30không", 30000), ("12h30", 0), ("1.5m2", 0),
     ]
 
     func testLettersAfterNumberArePrices() {
         for (text, price) in trailingLetter { XCTAssertEqual(PriceParser.parse(text), price, text) }
-        for text in ["30l", "30L", "30d", "30f", "30xl", "30l, 40f", "30lx2"] { XCTAssertTrue(PriceParser.isOnlyCodes(text), text) }
-        for text in ["30không", "150nha", "150cái", "50kg"] { XCTAssertFalse(PriceParser.isOnlyCodes(text), text) }
+        for text in ["30l", "30L", "30d", "30f", "30xl", "30kl", "30l, 40f", "30lx2", "2trl", "1tr2l"] {
+            XCTAssertTrue(PriceParser.isOnlyCodes(text), text)
+        }
+        for text in ["30không", "150nha", "150cái", "50kg", "35tuổi", "30đẹp", "50cm", "100ml", "1.5trnha"] {
+            XCTAssertFalse(PriceParser.isOnlyCodes(text), text)
+        }
         XCTAssertEqual(PriceParser.orderTokens("30l, 40f").map(\.price), [30000, 40000])
         XCTAssertEqual(PriceParser.orderTokens("Chốt 30l với 50f").map(\.price), [30000, 50000])
         XCTAssertEqual(PriceParser.segments("chốt 30l").filter(\.isCode).map(\.text), ["30l"])

@@ -193,6 +193,11 @@ const TRAILING_LETTER_VECTORS = [
   ['150.000f', 150000],
   ['2.500l', 2500000],
   ['30lx2', 30000],
+  ['2trl', 2000000],
+  ['1.5trnha', 1500000],
+  ['1tr2l', 1200000],
+  ['35tuổi', 35000],
+  ['50cm', 50000],
   ['150nha', 150000],
   ['30không', 30000],
   ['12h30', null],
@@ -201,11 +206,17 @@ const TRAILING_LETTER_VECTORS = [
 
 test('chữ dính liền sau số vẫn bắt giá ("30l", "30d", "30f")', () => {
   for (const [text, v] of TRAILING_LETTER_VECTORS) assert.equal(parsePrice(text), v, text);
-  for (const text of ['30l', '30L', '30d', '30f', '30xl', '30l, 40f', '30lx2']) assert.equal(isOnlyCodes(text), true, text);
-  for (const text of ['30không', '150nha', '150cái', '50kg']) assert.equal(isOnlyCodes(text), false, text);
-  const name = (text) => price.extractProductInfo(text, parsePrice(text)).productName;
-  assert.equal(name('chốt áo 30l'), 'Áo');
-  assert.equal(name('chốt áo 150nha'), 'Áo');
+  for (const text of ['30l', '30L', '30d', '30f', '30xl', '30kl', '30l, 40f', '30lx2', '2trl', '1tr2l'])
+    assert.equal(isOnlyCodes(text), true, text);
+  for (const text of ['30không', '150nha', '150cái', '50kg', '35tuổi', '30đẹp', '50cm', '100ml', '1.5trnha'])
+    assert.equal(isOnlyCodes(text), false, text);
+  const info = (text) => price.extractProductInfo(text, parsePrice(text));
+  assert.equal(info('chốt áo 30l').productName, 'Áo');
+  assert.equal(info('chốt áo 150nha').productName, 'Áo');
+  assert.equal(info('chốt áo 30lx2').productName, 'Áo');
+  assert.equal(info('30lx2').productName, '30lx2');
+  assert.equal(info('0912345678 30l').phone, '0912345678');
+  assert.equal(info('0912 345 678 30f').phone, '0912345678');
 });
 
 test('BL-14a: ô sửa giá món đọc giá như ô Tạo đơn (nhân hệ số, nhận k, nhóm nghìn)', () => {

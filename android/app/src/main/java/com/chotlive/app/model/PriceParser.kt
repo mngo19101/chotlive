@@ -11,7 +11,7 @@ object PriceParser {
      *  Sau "tr", "triệu", "củ" được cách một dấu cách trước phần lẻ: "1 triệu 2" = 1.200.000,
      *  trừ khi số đó là số lượng hoặc một giá khác ("1tr 2 cái", "1tr 200k"). Giống RE của public/js/price.js. */
     private val regex = Regex(
-        """(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))"""
+        """(?<!\d)(?<!\d[a-z]{1,30})(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(k|tr(?:ieu)?|cu|nghin|ngan|vnd|d)(?:(?![a-z])|(?=x\s?\d)|(?<=tr|ieu)(?![aeiouy])))?(?:(?<=tr|ieu|cu)\s(?=\d{1,3}(?!\d)(?![.,]\d)(?!\s*(?:cai|chiec|doi|bo|hop|set|kg|sp|goi|cap|chai|tui|lo|cuon|k|tr|cu|nghin|ngan|d|vnd)(?![a-z]))))?(?:(?:(?<!\s)|(?<=tr\s|ieu\s|cu\s))(\d{1,3}))?(?:(?![a-z]{0,30}\d|[.,]\d)|(?=[a-z]?x\s?\d))"""
     )
     private val grouped = Regex("""^\d{1,3}(?:[.,]\d{3})+$""")
     private val marks = Regex("""\p{Mn}+""")
@@ -54,11 +54,9 @@ object PriceParser {
 
     /** Chữ dính liền trước số mà không thuộc mã: "chốt150" đọc như "chốt 150". Giống NOT_CODE_WORD của public/js/price.js. */
     private val notCodeWords = setOf("ma", "chot", "lay", "mua", "gia", "order", "ship")
-    /** Chữ dính liền sau số mà không thuộc mã (câu hỏi, tiếng đệm, đơn vị đếm). Giống NOT_CODE_TAIL của public/js/price.js. */
-    private val notCodeTails = setOf(
-        "khong", "ko", "sao", "bn", "gi", "vay", "ha", "nha", "nhe", "shop", "oi",
-        "cai", "chiec", "doi", "bo", "hop", "set", "kg", "sp", "goi", "cap", "chai", "tui", "lo", "cuon",
-    )
+    /** Đuôi 2+ chữ dính liền sau số được coi là mã/size/phím gõ nhầm ("30xl", "30kl"); chữ đơn lẻ 1 ký tự luôn được nhận.
+     *  Giống CODE_TAIL_WORD của public/js/price.js. */
+    private val extraCodeTails = setOf("xs", "xl", "xxl", "xxxl", "kl", "lk", "df", "fd")
     private val timesAfter = Regex("""^x\s?\d""")
     private val letterTimesAfter = Regex("""^[a-z]x\s?\d""")
 
@@ -77,7 +75,7 @@ object PriceParser {
         val word = after.takeWhile { it in 'a'..'z' }
         if (word.isEmpty()) return ""
         if (word.length < after.length && after[word.length] in '0'..'9') return ""
-        return if (word in notCodeTails) "" else word
+        return if (word.length == 1 || word in extraCodeTails) word else ""
     }
 
     /** Số nằm trong một tên được tag: "@maily3983", "@ngoc_anh95". "@30" không có chữ nên vẫn là giá.
@@ -151,7 +149,7 @@ object PriceParser {
             v = Math.round(v).toDouble()
             if (v < minPrice || v > maxPrice) continue
             val rawEnd = m.range.last + 1
-            val tail = if (unit.isEmpty()) codeTail(s.substring(rawEnd)) else ""
+            val tail = codeTail(s.substring(rawEnd))
             // Chữ dính liền là một phần của mã: "cb200" ghi "CB200", "30l" ghi "30l".
             found.add(Token(m.range.first, rawEnd + tail.length, letters.uppercase() + rawNum + unit + trail + tail, v.roundToLong().toInt()))
         }
