@@ -222,7 +222,7 @@ class Store(private val directory: File, account: String?) {
     fun sessionCustomerCount(id: String): Int = customers.count { c -> c.items.any { it.sessionId == id } }
 
     fun sessionOrderCount(id: String): Int =
-        customers.sumOf { c -> c.items.filter { it.sessionId == id }.map { it.groupId ?: it.id }.toSet().size }
+        customers.sumOf { c -> c.items.filter { it.sessionId == id }.map { salesOrderKey(c, it) }.toSet().size }
 
     // MARK: - Khách & đơn
 
@@ -853,6 +853,14 @@ class Store(private val directory: File, account: String?) {
         return targets.map { it to (totals[it] ?: 0) }
     }
 
+    /** Gộp đơn để gửi vẫn giữ phiên gốc của từng món. Đơn tay và dữ liệu cũ dùng nhóm hoặc ngày. */
+    private data class SalesOrderKey(val customerId: String, val groupId: String, val sessionId: String?)
+
+    private fun salesOrderKey(c: Customer, item: OrderItem): SalesOrderKey {
+        val group = item.groupId ?: item.sessionId ?: "day-${Clock.startOfDay(Clock.day(item.ts)) / 1000}"
+        return SalesOrderKey(c.id, group, item.sessionId)
+    }
+
     /**
      * Bảng chi tiết từng ngày từ `startDay` tới `endDay` (giới hạn tới `today`), sắp mới nhất lên đầu.
      * Tiền, số đơn và số khách mỗi ngày khớp với `salesSummary(start, end)`.
@@ -862,14 +870,13 @@ class Store(private val directory: File, account: String?) {
         if (last < startDay) return emptyList()
         val rev = HashMap<LocalDate, Int>()
         val custs = HashMap<LocalDate, HashSet<String>>()
-        val ords = HashMap<LocalDate, HashSet<String>>()
+        val ords = HashMap<LocalDate, HashSet<SalesOrderKey>>()
         for (c in customers) for (it in c.items) {
             val d = Clock.day(it.ts)
             if (d >= startDay && d <= last) {
                 rev[d] = (rev[d] ?: 0) + it.lineTotal
                 custs.getOrPut(d) { HashSet() }.add(c.id)
-                val g = it.groupId ?: "day-${Clock.startOfDay(d) / 1000}"
-                ords.getOrPut(d) { HashSet() }.add("${c.id}|$g")
+                ords.getOrPut(d) { HashSet() }.add(salesOrderKey(c, it))
             }
         }
         val span = (last.toEpochDay() - startDay.toEpochDay()).toInt() + 1
@@ -885,12 +892,13 @@ class Store(private val directory: File, account: String?) {
         for (c in customers) {
             if (c.items.none { Clock.day(it.ts) == day }) continue
             for (o in orders(c)) {
-                val its = o.items.filter { Clock.day(it.ts) == day }
-                if (its.isEmpty()) continue
-                val amount = its.sumOf { it.lineTotal }
-                val qty = its.sumOf { maxOf(it.qty, 1) }
-                val latest = its.maxOfOrNull { it.ts } ?: 0L
-                out.add(SalesDayOrder(o, amount, qty, latest))
+                val items = o.items.filter { Clock.day(it.ts) == day }
+                for (its in items.groupBy { salesOrderKey(c, it) }.values) {
+                    val amount = its.sumOf { it.lineTotal }
+                    val qty = its.sumOf { maxOf(it.qty, 1) }
+                    val latest = its.maxOf { it.ts }
+                    out.add(SalesDayOrder(o, amount, qty, latest))
+                }
             }
         }
         return out.sortedByDescending { it.latestOnDay }
@@ -898,7 +906,7 @@ class Store(private val directory: File, account: String?) {
 
     /**
      * Số liệu một khoảng ngày [start, end): tổng tiền, số đơn, số khách, khách mua nhiều nhất.
-     * Đơn đếm như tab Đơn hàng: các món cùng groupId của 1 khách (dữ liệu cũ: cùng ngày) là 1 đơn.
+     * Mỗi đơn đếm một lần cho từng phiên có món trong khoảng, kể cả khi đã gộp để gửi.
      */
     fun salesSummary(start: LocalDate, end: LocalDate): SalesSummary {
         var revenue = 0
@@ -911,7 +919,7 @@ class Store(private val directory: File, account: String?) {
             val its = c.items.filter { val d = Clock.day(it.ts); d >= start && d < end }
             if (its.isEmpty()) continue
             val total = its.sumOf { it.lineTotal }
-            val n = its.map { it.groupId ?: "day-${Clock.startOfDay(Clock.day(it.ts)) / 1000}" }.toSet().size
+            val n = its.map { salesOrderKey(c, it) }.toSet().size
             revenue += total
             orders += n
             count += 1

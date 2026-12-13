@@ -89,6 +89,55 @@ class NewFeaturesTest {
     }
 
     @Test
+    fun mergingOrdersKeepsSalesPerSession() {
+        val store = newStore()
+        fun live(id: String, session: String, d: Int, h: Int) =
+            item(id, 50_000, at(2026, 12, d, h), group = session).copy(sessionId = session)
+        store.replaceCustomersForTest(listOf(
+            Customer(id = "ha", uniqueId = "ha", nickname = "Hà", items = listOf(
+                live("1", "a", 6, 9), live("2", "a", 6, 10),
+                live("3", "b", 6, 20), live("4", "c", 7, 10),
+            )),
+        ))
+        val start = LocalDate.of(2026, 12, 6)
+        val end = start.plusDays(2)
+        val before = store.salesSummary(start, end)
+        val mergedId = requireNotNull(store.mergeOrders(store.allOrders()))
+        assertEquals(1, store.allOrders().size)
+        val summary = store.salesSummary(start, end)
+        assertEquals(3, summary.orders)
+        assertEquals(before.orders, summary.orders)
+        assertEquals(200_000, summary.revenue)
+        assertEquals(1, summary.customers)
+        assertEquals(3, summary.top.single().orders)
+        assertEquals(2, store.salesSummary(start, start.plusDays(1)).orders)
+        val rows = store.salesDailyRows(start, start.plusDays(1), end)
+        assertEquals(listOf(1, 2), rows.map { it.orders })
+        val entries = store.salesOrders(start)
+        assertEquals(listOf(50_000, 100_000), entries.map { it.dayAmount })
+        assertEquals(listOf(1, 2), entries.map { it.dayItems })
+        assertTrue(entries.all { it.order.id == mergedId })
+    }
+
+    @Test
+    fun separateOrdersInOneSessionAndManualOrders() {
+        val store = newStore()
+        val start = LocalDate.of(2026, 12, 6)
+        val ts = at(2026, 12, 6)
+        store.replaceCustomersForTest(listOf(
+            Customer(id = "ha", uniqueId = "ha", nickname = "Hà", items = listOf(
+                item("1", 1, ts, group = "s").copy(sessionId = "s"),
+                item("2", 1, ts, group = "s~2").copy(sessionId = "s"),
+                item("3", 1, ts, group = "manual-1"), item("4", 1, ts, group = "manual-1"),
+                item("5", 1, ts), item("6", 1, ts),
+            )),
+        ))
+        assertEquals(2, store.sessionOrderCount("s"))
+        assertEquals(4, store.salesSummary(start, start.plusDays(1)).orders)
+        assertEquals(4, store.salesOrders(start).size)
+    }
+
+    @Test
     fun crossMonthDailyBreakdownAndDayOrders() {
         val store = newStore()
         // Một đơn mở của Hà kéo dài từ 29/11 sang 02/12 (cùng groupId "g-span"), và một đơn riêng của Anh ngày 05/12.
