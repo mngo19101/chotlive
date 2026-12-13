@@ -8,7 +8,7 @@
  * Ngày và tháng tính theo giờ Việt Nam (UTC+7, không đổi giờ mùa hè), không theo múi giờ của máy chủ:
  * máy chủ trên AWS chạy giờ UTC, tính theo đó thì đơn chốt lúc 0g–7g sáng bị cộng vào ngày hôm trước.
  */
-import { moneyEvents } from './public/js/sales.js';
+import { salesBySession } from './public/js/sales.js';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -62,12 +62,12 @@ export function computeUserStats(state, now = Date.now()) {
   let ordersPrev = 0;
   let revenueMonth = 0;
   let revenuePrev = 0;
-  // Một đơn được đếm ở tháng (ngày) có món chốt vào đơn đó, như cách app đếm đơn trong một khoảng.
-  for (const o of orders) {
+  // Mỗi lượt chốt theo phiên được đếm ở tháng (ngày) có món, như trang doanh thu trên app.
+  for (const events of orders.flatMap(salesBySession)) {
     let inMonth = false;
     let inPrev = false;
     const days = new Set();
-    for (const e of moneyEvents(o)) {
+    for (const e of events) {
       if (inRange(e.ts, month)) {
         revenueMonth += e.amount;
         inMonth = true;

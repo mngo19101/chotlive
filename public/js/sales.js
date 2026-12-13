@@ -30,14 +30,27 @@ export function moneyEvents(order) {
   const items = Array.isArray(order.items) ? order.items : [];
   const events = items.map((it) => ({
     ts: Number(it?.ts) || orderTs,
+    sessionId: it?.sessionId || null,
     amount: (Number(it?.price) || 0) * (Number(it?.qty) || 1)
   }));
   const itemsTotal = events.reduce((s, e) => s + e.amount, 0);
   const total = Number(order.total);
   if (order.total != null && Number.isFinite(total) && total !== itemsTotal) {
-    events.push({ ts: orderTs, amount: total - itemsTotal });
+    // Phí/giảm giá vẫn tính vào ngày của đơn, đi cùng lượt chốt cuối để không sinh thêm lượt.
+    const latest = events.reduce((last, e) => !last || e.ts > last.ts ? e : last, null);
+    events.push({ ts: orderTs, amount: total - itemsTotal, sessionId: latest?.sessionId || null });
   }
   return events.filter((e) => e.ts > 0);
+}
+
+/** Mỗi đơn tính một lần mỗi phiên có món. Đơn tay và đơn cũ thiếu phiên vẫn tính theo đơn. */
+export function salesBySession(order) {
+  const sessions = new Map();
+  for (const event of moneyEvents(order)) {
+    if (!sessions.has(event.sessionId)) sessions.set(event.sessionId, []);
+    sessions.get(event.sessionId).push(event);
+  }
+  return [...sessions.values()];
 }
 
 function customerKeyOf(order) {
@@ -152,7 +165,7 @@ export function computeRangeSales(orders = [], { startTs, endTs, compareStartTs 
   const afterHi = addDays(hi, 1);
 
   const list = (Array.isArray(orders) ? orders : []).filter(Boolean);
-  const perOrder = list.map((order) => ({ order, events: moneyEvents(order) }));
+  const perOrder = list.flatMap((order) => salesBySession(order).map((events) => ({ order, events })));
 
   const firstSeen = new Map();
   let earliestTs = null;
@@ -197,7 +210,8 @@ export function computeRangeSales(orders = [], { startTs, endTs, compareStartTs 
         const d = startOfDay(e.ts);
         dayRev.set(d, (dayRev.get(d) || 0) + e.amount);
         if (!dayOrders.has(d)) dayOrders.set(d, new Set());
-        dayOrders.get(d).add(oid);
+        // Các phiên của cùng một đơn gộp có chung oid nhưng là các lượt chốt khác nhau.
+        dayOrders.get(d).add(idx);
         if (key) {
           rangeGuests.add(key);
           if (!dayGuests.has(d)) dayGuests.set(d, new Set());

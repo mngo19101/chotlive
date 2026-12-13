@@ -149,6 +149,41 @@ test('dữ liệu thiếu hay sai không làm hỏng màn hình doanh số', () 
   assert.deepEqual(computeSales(undefined, { now: NOW }).days.length, 7);
 });
 
+test('đơn gộp đếm theo từng phiên trong kỳ, mỗi món và phần phí chỉ cộng tiền một lần', () => {
+  const merged = {
+    id: 'merged', uniqueId: 'ha', ts: at(11, 7, 12), total: 265000,
+    items: [
+      { ts: at(10, 30), price: 50000, sessionId: 'prev' },
+      { ts: at(11, 6, 9), price: 20000, qty: 2, sessionId: 'a' },
+      { ts: at(11, 6, 10), price: 60000, sessionId: 'a' },
+      { ts: at(11, 6, 20), price: 50000, sessionId: 'b' },
+      { ts: at(11, 7, 12), price: 50000, sessionId: 'c' }
+    ]
+  };
+  const orders = [merged, { ...merged, id: 'cancelled', status: 'cancelled' }];
+  const res = computeRangeSales(orders, { startTs: at(11, 1), endTs: at(11, 13), now: at(11, 13) });
+  assert.equal(res.orders, 3);
+  assert.equal(res.revenue, 215000);
+  assert.equal(res.customers, 1);
+  assert.equal(res.newCustomers, 0);
+  assert.equal(res.top[0].orders, 3);
+  assert.equal(res.top[0].total, 215000);
+  assert.deepEqual(res.dailyRows.filter((d) => d.orders).map((d) => d.orders), [1, 2]);
+  const single = computeRangeSales(orders, { startTs: at(11, 6), endTs: at(11, 6), now: at(11, 13) });
+  assert.equal(single.orders, 2);
+  assert.deepEqual(single.matchedOrders.map((o) => [o.id, o.amount]), [['merged', 50000], ['merged', 100000]]);
+});
+
+test('các đơn riêng trong cùng phiên và đơn nhập tay vẫn được đếm riêng', () => {
+  const ts = at(11, 6);
+  const items = [{ ts, price: 50000, sessionId: 's' }, { ts, price: 50000, sessionId: 's' }];
+  const orders = [order({ id: 'a', ts, items }), order({ id: 'b', ts, items }), order({ id: 'manual', ts })];
+  const res = computeRangeSales(orders, { startTs: ts, endTs: ts, now: ts });
+  assert.equal(res.orders, 3);
+  assert.equal(res.revenue, 300000);
+  assert.equal(res.customers, 1);
+});
+
 test('computeRangeSales: chọn khoảng ngày vắt qua 2 tháng (22/11 -> 07/12) khớp tổng tiền và từng ngày', () => {
   const dec8 = new Date(2026, 11, 8, 12, 0, 0).getTime();
   const spanOrder = {

@@ -150,6 +150,22 @@ describe('số liệu tháng', () => {
     assert.equal(s.daily.find((d) => d.day === dayIndex(vn(2026, 12, 5))).revenue, 200000);
   });
 
+  test('đơn gộp được tính theo phiên trong ngày, tháng và kỳ so sánh', () => {
+    const now = vn(2026, 12, 6, 20);
+    const items = [
+      { ts: vn(2026, 11, 5), price: 30000, sessionId: 'prev' },
+      { ts: vn(2026, 12, 6, 8), price: 10000, sessionId: 'a' },
+      { ts: vn(2026, 12, 6, 9), price: 20000, sessionId: 'a' },
+      { ts: vn(2026, 12, 6, 14), price: 40000, sessionId: 'b' }
+    ];
+    const s = computeUserStats({ orders: [{ id: 'merged', items, ts: now, total: 115000 }] }, now);
+    assert.equal(s.ordersMonth, 2);
+    assert.equal(s.ordersPrev, 1);
+    assert.equal(s.daily.at(-1).orders, 2);
+    assert.equal(s.revenueMonth, 85000);
+    assert.equal(s.revenuePrev, 30000);
+  });
+
   test('phí ship và giảm giá tính vào ngày của đơn, như trang Doanh số', () => {
     const now = vn(2026, 12, 6, 20);
     const s = computeUserStats(
