@@ -62,6 +62,56 @@ final class SalesMonthTests: XCTestCase {
         XCTAssertTrue(sep.top.isEmpty)
     }
 
+    func testMergingOrdersKeepsSalesPerSession() throws {
+        let (store, cleanup) = try makeStore()
+        defer { cleanup() }
+        func live(_ id: String, _ session: String, _ d: Int, _ h: Int) -> OrderItem {
+            OrderItem(id: id, comment: "chốt", price: 50_000, ts: day(2026, 12, d, h),
+                      sessionId: session, groupId: session)
+        }
+        store.customers = [
+            Customer(id: "ha", uniqueId: "ha", userId: "", nickname: "Hà", items: [
+                live("1", "a", 6, 9), live("2", "a", 6, 10),
+                live("3", "b", 6, 20), live("4", "c", 7, 10)
+            ])
+        ]
+        let start = day(2026, 12, 6, 0), end = day(2026, 12, 8, 0)
+        let before = store.salesSummary(from: start, to: end)
+        let mergedId = try XCTUnwrap(store.mergeOrders(store.allOrders()))
+        XCTAssertEqual(store.allOrders().count, 1)
+        let summary = store.salesSummary(from: start, to: end)
+        XCTAssertEqual(summary.orders, 3)
+        XCTAssertEqual(summary.orders, before.orders)
+        XCTAssertEqual(summary.revenue, 200_000)
+        XCTAssertEqual(summary.customers, 1)
+        XCTAssertEqual(summary.top.first?.orders, 3)
+        XCTAssertEqual(store.salesSummary(from: start, to: day(2026, 12, 7, 0)).orders, 2)
+        let rows = store.salesDailyRows(from: start, through: day(2026, 12, 7), now: end)
+        XCTAssertEqual(rows.map(\.orders), [1, 2])
+        let entries = store.salesOrders(on: start)
+        XCTAssertEqual(entries.map(\.dayAmount), [50_000, 100_000])
+        XCTAssertEqual(entries.map(\.dayItems), [1, 2])
+        XCTAssertEqual(Set(entries.map(\.id)).count, 2)
+        XCTAssertTrue(entries.allSatisfy { $0.order.id == mergedId })
+    }
+
+    func testSeparateOrdersInOneSessionAndManualOrders() throws {
+        let (store, cleanup) = try makeStore()
+        defer { cleanup() }
+        let ts = day(2026, 12, 6)
+        store.customers = [
+            Customer(id: "ha", uniqueId: "ha", userId: "", nickname: "Hà", items: [
+                OrderItem(id: "1", comment: "", price: 1, ts: ts, sessionId: "s", groupId: "s"),
+                OrderItem(id: "2", comment: "", price: 1, ts: ts, sessionId: "s", groupId: "s~2"),
+                item("3", 1, ts, group: "manual-1"), item("4", 1, ts, group: "manual-1"),
+                item("5", 1, ts), item("6", 1, ts)
+            ])
+        ]
+        XCTAssertEqual(store.sessionOrderCount("s"), 2)
+        XCTAssertEqual(store.salesSummary(from: day(2026, 12, 6, 0), to: day(2026, 12, 7, 0)).orders, 4)
+        XCTAssertEqual(store.salesOrders(on: ts).count, 4)
+    }
+
     func testCrossMonthDailyBreakdownAndDayOrders() throws {
         let (store, cleanup) = try makeStore()
         defer { cleanup() }

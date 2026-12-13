@@ -657,7 +657,7 @@ struct SalesDayView: View {
                             .padding(.vertical, 24)
                     } else {
                         VStack(spacing: 0) {
-                            ForEach(Array(entries.enumerated()), id: \.element.order.id) { i, entry in
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
                                 if i > 0 { HairLine() }
                                 Button { ui.push(.order(entry.order.id)) } label: {
                                     HStack(spacing: 11) {

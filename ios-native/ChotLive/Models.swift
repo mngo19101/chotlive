@@ -369,6 +369,20 @@ func monthStart(_ d: Date) -> Date {
     Calendar.current.dateInterval(of: .month, for: d)?.start ?? Calendar.current.startOfDay(for: d)
 }
 
+/// Một lượt chốt của khách trong một phiên. Gộp đơn để gửi vẫn giữ phiên gốc trên từng món.
+struct SalesOrderKey: Hashable {
+    let customerId: String
+    let groupId: String
+    let sessionId: String?
+
+    init(_ customer: Customer, _ item: OrderItem) {
+        customerId = customer.id
+        sessionId = item.sessionId
+        // Đơn tay dùng nhóm riêng. Dữ liệu cũ thiếu cả nhóm và phiên thì gom theo ngày.
+        groupId = item.groupId ?? item.sessionId ?? "day-\(Int(Calendar.current.startOfDay(for: item.ts).timeIntervalSince1970))"
+    }
+}
+
 /// Số liệu doanh thu của một tháng, một năm hoặc một khoảng ngày (trang Doanh thu theo tháng).
 struct SalesSummary {
     struct TopCustomer {
@@ -395,8 +409,9 @@ struct SalesDayRow: Equatable {
     var customers: Int
 }
 
-/// Một đơn có món chốt trong ngày đang xem (trang Đơn theo ngày mở từ bảng Chi tiết từng ngày).
-struct SalesDayOrder {
+/// Một lượt chốt trong ngày. Chạm vào dòng vẫn mở đúng đơn chứa các món đó.
+struct SalesDayOrder: Identifiable {
+    var id: SalesOrderKey
     var order: Order
     var dayAmount: Int
     var dayItems: Int
