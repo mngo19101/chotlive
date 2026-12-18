@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.chotlive.app.data.Store
 import com.chotlive.app.model.Clock
+import com.chotlive.app.model.CustomerLabel
 import com.chotlive.app.model.DateFilter
 import com.chotlive.app.model.Order
 import com.chotlive.app.model.OrderItem
@@ -429,10 +430,13 @@ fun OrderDetailScreen(orderId: String) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Avatar(o.customer.initials, o.customer.id, 52f, 18f)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val label = o.customer.manualLabel ?: if (o.customer.isBigSpender) CustomerLabel.BIG else null
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.weight(1f, fill = false)) { T(o.customer.displayName, 17f, BV.BOLD, shrink = true, minScale = 0.85f) }
-                                if (o.customer.isBigSpender) Badge("Mua nhiều")
+                                if (o.customer.isChotDao) ChotDaoBadge()
+                                else if (label != null || o.customer.isBom) CustomerBadges(label, o.customer.isBom)
                             }
+                            if (o.customer.isChotDao && (label != null || o.customer.isBom)) CustomerBadges(label, o.customer.isBom)
                             T("@${o.customer.uniqueId} · ${store.orders(o.customer).size} đơn", 13f, BV.MEDIUM, C.muted, maxLines = 1)
                         }
                         Icon(IconName.CHEVRON_RIGHT, 16f, color = C.muted)

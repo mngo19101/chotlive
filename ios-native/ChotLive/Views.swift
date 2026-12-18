@@ -751,19 +751,25 @@ struct CustomersView: View {
 
     private func row(_ c: Customer) -> some View {
         let unpriced = c.items.filter { $0.price <= 0 }.count
+        let label: CustomerLabel? = c.manualLabel ?? (c.isBigSpender ? .big : c.isNewToday ? .new : nil)
+        let extraRow = c.isChotDao && (label != nil || c.isBom)
         return HStack(spacing: 12) {
             Avatar(text: c.initials, seed: c.id)
             // Hai dòng tách riêng: dòng @tài khoản được chạy dài xuống dưới cột tiền như trong mẫu.
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 0) {
                     T(c.displayName, 15, .bold).lineLimit(1).minimumScaleFactor(0.85).offset(y: 1)
                     // Danh sách giữ cách cũ (không hiện "Khách cũ" tự tính), nhãn chọn tay thì luôn hiện.
-                    let label: CustomerLabel? = c.manualLabel ?? (c.isBigSpender ? .big : c.isNewToday ? .new : nil)
-                    if label != nil || c.isBom {
+                    if c.isChotDao {
+                        ChotDaoBadge().padding(.leading, 7)
+                    } else if label != nil || c.isBom {
                         CustomerBadges(label: label, bom: c.isBom).padding(.leading, 7)
                     }
                     Spacer(minLength: 2)
                     T(money(c.total), 14, .heavy).lineLimit(1).fixedSize()
+                }
+                if extraRow {
+                    CustomerBadges(label: label, bom: c.isBom)
                 }
                 HStack(spacing: 6) {
                     // Khách có món chưa có giá: nhắc đỏ thay cho @tài khoản · ngày mua.
@@ -784,7 +790,7 @@ struct CustomersView: View {
             }
         }
         .padding(.horizontal, 15)
-        .frame(height: 69)
+        .frame(minHeight: extraRow ? 92 : 69)
         .cardStyle(18)
         // Viền đỏ dày như thẻ bình luận chưa có giá trên live.
         .overlay {
@@ -837,7 +843,7 @@ struct CustomerDetailView: View {
         }
     }
 
-    /// Nhãn cạnh tên khách: bấm vào để chọn nhãn tay (thắng nhãn tự tính) hoặc bật / tắt Bom hàng.
+    /// Nhãn phân loại và hai cảnh báo bật tắt độc lập.
     private func labelMenu(_ c: Customer) -> some View {
         Menu {
             Section("Nhãn khách") {
@@ -848,12 +854,15 @@ struct CustomerDetailView: View {
                     menuRow(l.text, on: c.manualLabel == l) { store.setLabel(l, customerId: c.id) }
                 }
             }
-            Section("Hiện nhãn đỏ cạnh tên khi khách bình luận") {
+            Section("Hiện cảnh báo cạnh tên khi khách bình luận") {
+                menuRow("Chốt dạo", on: c.isChotDao) { store.setChotDao(!c.isChotDao, customerId: c.id) }
                 menuRow("Bom hàng", on: c.isBom) { store.setBom(!c.isBom, customerId: c.id) }
             }
         } label: {
             HStack(spacing: 4) {
-                if c.shownLabel == nil && !c.isBom {
+                if c.isChotDao {
+                    ChotDaoBadge()
+                } else if c.shownLabel == nil && !c.isBom {
                     Badge(text: "Gắn nhãn", color: Theme.muted, fill: Theme.field)
                 } else {
                     CustomerBadges(label: c.shownLabel, bom: c.isBom)
@@ -882,6 +891,9 @@ struct CustomerDetailView: View {
                         labelMenu(c).fixedSize()
                     }
                     .padding(.vertical, -8)
+                    if c.isChotDao && (c.shownLabel != nil || c.isBom) {
+                        CustomerBadges(label: c.shownLabel, bom: c.isBom)
+                    }
                     T("@" + c.uniqueId, 13, .medium, Theme.muted).lineLimit(1)
                 }
                 Spacer(minLength: 0)

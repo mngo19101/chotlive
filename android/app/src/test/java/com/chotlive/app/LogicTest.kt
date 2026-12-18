@@ -327,6 +327,31 @@ class StoreTest {
     }
 
     @Test
+    fun chotDaoIsIndependentAndSurvivesLegacySnapshots() {
+        val store = Store(newDir(), "srv|a")
+        store.acknowledgeSync(store.makeSyncUpdate()!!.id)
+        val customer = Customer(id = "linh", label = "old", bom = true)
+        val legacy = ServerSnapshot(customers = listOf(customer))
+        store.applyServer(legacy)
+        assertFalse(store.customers.single().isChotDao)
+        store.setChotDao(true, customer.id)
+        val update = store.makeSyncUpdate()!!
+        assertTrue(update.customers.single().isChotDao)
+        store.acknowledgeSync(update.id)
+        store.applyServer(legacy)
+        val saved = AppJson.encodeToString(Customer.serializer(), store.customers.single())
+        assertTrue(AppJson.decodeFromString(Customer.serializer(), saved).isChotDao)
+        store.setChotDao(false, customer.id)
+        val off = store.makeSyncUpdate()!!
+        assertEquals(customer.copy(chotDao = false), off.customers.single())
+        store.acknowledgeSync(off.id)
+        for (value in listOf(true, false)) {
+            store.applyServer(ServerSnapshot(customers = listOf(customer.copy(chotDao = value))))
+            assertEquals(value, store.customers.single().chotDao)
+        }
+    }
+
+    @Test
     fun syncSendsChangesAndKeepsThemUntilAcknowledged() {
         val store = Store(newDir(), "srv|a")
         store.saveToCustomer(comment("c1", "150"))

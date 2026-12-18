@@ -203,9 +203,11 @@ export function toNativeSnapshot(state) {
     if (!key) continue;
     const c = ensure(key, rec);
     c.address = nativeAddress(rec);
-    // Nhãn shop chọn tay trong Hồ sơ khách (thắng nhãn tự tính) và cờ "Bom hàng".
+    // Nhãn phân loại và hai cảnh báo độc lập trong Hồ sơ khách.
     if (NATIVE_LABELS.has(rec.label)) c.label = rec.label;
     if (rec.bom === true) c.bom = true;
+    // Gửi cả false khi gỡ nhãn để app phân biệt với server cũ không gửi trường này.
+    if (typeof rec.chotDao === 'boolean') c.chotDao = rec.chotDao;
   }
 
   for (const o of state.orders || []) {
@@ -439,9 +441,10 @@ function applyNativeCustomer(state, c) {
     renamed && c.address && c.address.receiver && c.address.receiver === oldName ? { ...c.address, receiver: c.nickname } : c.address;
   if (address) applyAddress(rec, address);
   else if (renamed && rec.receiver === oldName) rec.receiver = c.nickname;
-  // App gửi "" khi về Tự động và false khi bỏ Bom hàng; bản app cũ không gửi hai trường này thì giữ nguyên.
+  // App gửi "" khi về Tự động và false khi gỡ cảnh báo. Giữ nguyên trường mà app cũ không gửi.
   if (typeof c.label === 'string') rec.label = NATIVE_LABELS.has(c.label) ? c.label : '';
   if (typeof c.bom === 'boolean') rec.bom = c.bom;
+  if (typeof c.chotDao === 'boolean') rec.chotDao = c.chotDao;
 
   regroupNativeItems(state, key, Array.isArray(c.items) ? c.items : []);
 

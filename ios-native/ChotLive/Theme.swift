@@ -445,6 +445,12 @@ struct PickBox: View {
     }
 }
 
+struct ChotDaoBadge: View {
+    var body: some View {
+        Badge(text: "Chốt dạo", color: Color(hex: 0x402000), fill: Color(hex: 0xFFAB40), hPad: 6)
+    }
+}
+
 /// Nhãn khách (Mới / Khách cũ / Mua nhiều) và nhãn đỏ "Bom hàng" đứng cạnh.
 /// `live`: màu "Mua nhiều" đậm hơn như hàng bình luận trong live.
 struct CustomerBadges: View {

@@ -267,6 +267,11 @@ enum Demo {
                 + (0..<2).flatMap { order("bx\($0)", count: 1, total: 210_000, ts: date(9, 15 + $0, 20, 0), delivered: true) }),
         ]
 
+        // Ảnh kiểm tra giao diện với nhãn mua hàng và hai cảnh báo cùng bật.
+        customers[0].chotDao = true
+        customers[1].chotDao = true
+        customers[1].bom = true
+
         // Khách cũ để đủ 128 khách.
         for i in 0..<122 {
             customers.append(customer("khach\(i)", "Khách \(i + 1)",

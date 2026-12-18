@@ -1360,29 +1360,31 @@ private fun CommentMain(
     ) {
         Avatar(com.chotlive.app.model.initialsOf(c.nickname), c.uniqueId, 34f, 12.5f)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (closing) 3.4.dp else 2.dp)) {
+            val chotDao = customer?.isChotDao == true
+            val label: com.chotlive.app.model.CustomerLabel? = customer?.manualLabel
+                ?: if (customer?.isBigSpender == true) com.chotlive.app.model.CustomerLabel.BIG
+                else if (isNew) com.chotlive.app.model.CustomerLabel.NEW
+                // Đã mua từ trước ngày live này.
+                else if (customer?.items?.isNotEmpty() == true) com.chotlive.app.model.CustomerLabel.OLD
+                else null
+            val bom = customer?.isBom == true
+            val hasBadge = label != null || bom
             Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 // Tên được ưu tiên chỗ (như layoutPriority bên iPhone); @tiktok chỉ lấy phần còn thừa.
                 // Không đặt nhiều ô weight ngang hàng: Row chia đều nên tên chỉ còn một phần ba hàng.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    // Nhãn chọn tay trong Hồ sơ khách thắng nhãn tự tính; "Bom hàng" đứng ngay cạnh.
-                    val label: com.chotlive.app.model.CustomerLabel? = customer?.manualLabel
-                        ?: if (customer?.isBigSpender == true) com.chotlive.app.model.CustomerLabel.BIG
-                        else if (isNew) com.chotlive.app.model.CustomerLabel.NEW
-                        // Đã mua từ trước ngày live này.
-                        else if (customer?.items?.isNotEmpty() == true) com.chotlive.app.model.CustomerLabel.OLD
-                        else null
-                    val bom = customer?.isBom == true
-                    val hasBadge = label != null || bom
                     // Tên và nhãn: ấn vào để mở hồ sơ khách.
                     Row(
                         Modifier.weight(1f, fill = false)
                             .plainTap(onOpenCustomer != null || onToggle != null) { (onOpenCustomer ?: onToggle)?.invoke() },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Box(if (hasBadge) Modifier.weight(1f, fill = false) else Modifier) {
+                        Box(if (chotDao || hasBadge) Modifier.weight(1f, fill = false) else Modifier) {
                             T(c.nickname, 14.5f, BV.BOLD, maxLines = 1)
                         }
-                        if (hasBadge) {
+                        if (chotDao) {
+                            ChotDaoBadge()
+                        } else if (hasBadge) {
                             CustomerBadges(label, bom, 11f, 20f, 6f, live = true)
                         } else {
                             Box(Modifier.weight(1f, fill = false)) { T("@" + c.uniqueId, 11f, BV.MEDIUM, C.muted, maxLines = 1) }
@@ -1398,6 +1400,7 @@ private fun CommentMain(
                     }
                 }
             }
+            if (chotDao && hasBadge) CustomerBadges(label, bom, 11f, 20f, 6f, live = true)
             // Chữ bình luận to (17) để lướt nhanh trong live vẫn đọc được.
             CommentText(c.text, 17f, closing)
         }

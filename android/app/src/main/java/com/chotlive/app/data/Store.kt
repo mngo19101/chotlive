@@ -474,6 +474,14 @@ class Store(private val directory: File, account: String?) {
         save()
     }
 
+    fun setChotDao(on: Boolean, customerId: String) {
+        val idx = customers.indexOfFirst { it.id == customerId }
+        if (idx < 0) return
+        editCustomers { it[idx] = it[idx].copy(chotDao = on) }
+        touchCustomer(customerId)
+        save()
+    }
+
     fun setBom(on: Boolean, customerId: String) {
         val idx = customers.indexOfFirst { it.id == customerId }
         if (idx < 0) return
@@ -1124,8 +1132,8 @@ class Store(private val directory: File, account: String?) {
     /** Nhận dữ liệu mới nhất từ server. Những khách còn thay đổi chưa gửi xong thì giữ bản trên máy. */
     fun applyServer(snap: ServerSnapshot) {
         var sync = syncState
-        val localIds = customers.map { it.id }.toSet()
-        val protected = if (sync.syncedOnce) sync.dirtyCustomers else sync.dirtyCustomers + localIds
+        val local = customers.associateBy { it.id }
+        val protected = if (sync.syncedOnce) sync.dirtyCustomers else sync.dirtyCustomers + local.keys
 
         val next = mutableListOf<Customer>()
         for (c in snap.customers) {
@@ -1133,7 +1141,9 @@ class Store(private val directory: File, account: String?) {
             val hadItems = c.items.isNotEmpty()
             val items = c.items.filter { !sync.deletedItems.contains(it.id) }
             if (hadItems && items.isEmpty()) continue
-            next.add(if (items.size == c.items.size) c else c.copy(items = items))
+            // Server cũ không trả chotDao. Không ghi đè false khi máy khác đã gỡ nhãn.
+            val chotDao = c.chotDao ?: local[c.id]?.chotDao
+            next.add(if (items.size == c.items.size && chotDao == c.chotDao) c else c.copy(items = items, chotDao = chotDao))
         }
         next.addAll(customers.filter { protected.contains(it.id) })
         if (next != customers) customers = next

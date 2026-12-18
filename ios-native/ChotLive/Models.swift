@@ -469,6 +469,8 @@ struct Customer: Identifiable, Codable, Equatable {
     var label: String? = nil
     /// Shop đánh dấu khách bom hàng: nhãn "Bom hàng" hiện cạnh tên khi khách bình luận.
     var bom: Bool? = nil
+    /// nil khi máy chủ cũ chưa hỗ trợ, false khi shop chủ động gỡ nhãn.
+    var chotDao: Bool? = nil
 
     var total: Int { items.reduce(0) { $0 + $1.lineTotal } }
     var lastTs: Date { items.map(\.ts).max() ?? .distantPast }
@@ -496,6 +498,7 @@ struct Customer: Identifiable, Codable, Equatable {
     /// Nhãn chọn tay; nil là đang để Tự động.
     var manualLabel: CustomerLabel? { CustomerLabel(rawValue: label ?? "") }
     var isBom: Bool { bom == true }
+    var isChotDao: Bool { chotDao == true }
     /// Nhãn tự tính như trước khi có chọn tay (Hồ sơ khách): Mua nhiều, Mới hôm nay, còn lại Khách cũ.
     var autoLabel: CustomerLabel? { isBigSpender ? .big : isNewToday ? .new : items.isEmpty ? nil : .old }
     /// Nhãn hiện ở Hồ sơ khách: chọn tay thắng tự tính.

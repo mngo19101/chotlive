@@ -503,6 +503,25 @@ test('nháp đã duyệt trên Viettel Post thành vận đơn: app gửi bản 
   assert.equal(o.ship.draftAccount, undefined);
 });
 
+test('Chốt dạo độc lập với nhãn mua và Bom hàng, app cũ không xoá cảnh báo', () => {
+  const st = baseState();
+  const read = () => toNativeSnapshot(st).customers[0];
+  const old = { ...read(), label: 'big', bom: true };
+  assert.equal(old.chotDao, undefined);
+  const write = (customer) => applyNativeUpdate(st, { customers: [customer] });
+  write({ ...old, chotDao: true });
+  assert.equal(read().chotDao, true);
+  write(old);
+  write({ ...old, chotDao: 'false' });
+  assert.equal(read().chotDao, true);
+  write({ ...read(), bom: false });
+  assert.equal(read().chotDao, true);
+  write({ ...read(), chotDao: false, bom: true });
+  assert.equal(read().chotDao, false);
+  assert.equal(read().bom, true);
+  assert.equal(read().label, 'big');
+});
+
 test('nhãn chọn tay và Bom hàng từ app lưu ở khách, gửi lại app; app cũ không gửi thì giữ nguyên', () => {
   const st = baseState();
   const snap = toNativeSnapshot(st);

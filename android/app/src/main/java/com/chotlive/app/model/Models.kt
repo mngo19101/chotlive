@@ -249,6 +249,8 @@ data class Customer(
     val label: String? = null,
     /** Shop đánh dấu khách bom hàng: nhãn "Bom hàng" hiện cạnh tên khi khách bình luận. */
     val bom: Boolean? = null,
+    /** null khi máy chủ cũ chưa hỗ trợ, false khi shop chủ động gỡ nhãn. */
+    val chotDao: Boolean? = null,
 ) {
     val total: Int get() = items.sumOf { it.lineTotal }
     val lastTs: Long get() = items.maxOfOrNull { it.ts } ?: 0
@@ -271,6 +273,7 @@ data class Customer(
     /** Nhãn chọn tay; null là đang để Tự động. */
     val manualLabel: CustomerLabel? get() = CustomerLabel.of(label)
     val isBom: Boolean get() = bom == true
+    val isChotDao: Boolean get() = chotDao == true
     /** Nhãn tự tính như trước khi có chọn tay (Hồ sơ khách): Mua nhiều, Mới hôm nay, còn lại Khách cũ. */
     val autoLabel: CustomerLabel?
         get() = if (isBigSpender) CustomerLabel.BIG else if (isNewToday) CustomerLabel.NEW else if (items.isEmpty()) null else CustomerLabel.OLD

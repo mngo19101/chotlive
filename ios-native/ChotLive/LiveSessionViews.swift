@@ -787,18 +787,20 @@ struct CommentRow: View {
         HStack(spacing: 9.7) {
             Avatar(text: initialsOf(c.nickname), size: 34, fontSize: 12.5, seed: c.uniqueId)
             VStack(alignment: .leading, spacing: closing ? 3.4 : 2) {
+                let chotDao = customer?.isChotDao == true
+                let label: CustomerLabel? = customer?.manualLabel
+                    ?? (customer?.isBigSpender == true ? .big
+                        : isNew ? .new
+                        : customer?.items.isEmpty == false ? .old // Đã mua từ trước ngày live này.
+                        : nil)
+                let bom = customer?.isBom == true
                 HStack(spacing: 5) {
                     // Tên và nhãn: ấn vào để mở hồ sơ khách.
                     HStack(spacing: 5) {
                         T(c.nickname, 14.5, .bold).lineLimit(1).layoutPriority(1)
-                        // Nhãn chọn tay trong Hồ sơ khách thắng nhãn tự tính; "Bom hàng" đứng ngay cạnh.
-                        let label: CustomerLabel? = customer?.manualLabel
-                            ?? (customer?.isBigSpender == true ? .big
-                                : isNew ? .new
-                                : customer?.items.isEmpty == false ? .old // Đã mua từ trước ngày live này.
-                                : nil)
-                        let bom = customer?.isBom == true
-                        if label != nil || bom {
+                        if chotDao {
+                            ChotDaoBadge()
+                        } else if label != nil || bom {
                             CustomerBadges(label: label, bom: bom, fontSize: 11, height: 20, hPad: 6, live: true)
                         } else {
                             T("@" + c.uniqueId, 11, .medium, Theme.muted).lineLimit(1)
@@ -820,6 +822,10 @@ struct CommentRow: View {
                 }
                 // Giữ chiều cao dòng tên để badge và dấu tích không đẩy hàng cao lên.
                 .frame(height: 20)
+                // Giữ tên và giờ trên cùng một dòng kể cả khi có đủ ba nhãn.
+                if chotDao && (label != nil || bom) {
+                    CustomerBadges(label: label, bom: bom, fontSize: 11, height: 20, hPad: 6, live: true)
+                }
                 // Chữ bình luận to (17) để lướt nhanh trong live vẫn đọc được.
                 CommentText(text: c.text, size: 17, highlight: closing)
             }

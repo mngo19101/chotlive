@@ -444,6 +444,13 @@ final class Store: ObservableObject {
         saveAsync()
     }
 
+    func setChotDao(_ on: Bool, customerId: String) {
+        guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
+        customers[idx].chotDao = on
+        touchCustomer(customerId)
+        saveAsync()
+    }
+
     func setBom(_ on: Bool, customerId: String) {
         guard let idx = customers.firstIndex(where: { $0.id == customerId }) else { return }
         customers[idx].bom = on

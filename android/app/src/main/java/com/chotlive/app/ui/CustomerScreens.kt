@@ -49,6 +49,11 @@ import java.time.LocalDate
 
 private val BOM_FILL = Color(0xFFE5383B)
 
+@Composable
+fun ChotDaoBadge() {
+    Badge("Chốt dạo", Color(0xFF402000), Color(0xFFFFAB40), hPad = 6f)
+}
+
 /** Nhãn khách (Mới / Khách cũ / Mua nhiều) và nhãn đỏ "Bom hàng" đứng cạnh. `live`: màu "Mua nhiều" đậm hơn như hàng bình luận. */
 @Composable
 fun CustomerBadges(label: CustomerLabel?, bom: Boolean, fontSize: Float = 11f, height: Float = 19f, hPad: Float = 8f, live: Boolean = false) {
@@ -73,7 +78,7 @@ fun PickBox(on: Boolean, enabled: Boolean = true) {
     }
 }
 
-/** Bảng chọn nhãn tay cho khách (thắng nhãn tự tính) và bật / tắt Bom hàng. */
+/** Nhãn phân loại và hai cảnh báo bật tắt độc lập. */
 @Composable
 fun CustomerLabelSheet(customerId: String) {
     val app = LocalApp.current
@@ -95,10 +100,17 @@ fun CustomerLabelSheet(customerId: String) {
                 LabelOption(l.text, c.manualLabel == l) { store.setLabel(l, c.id) }
             }
         }
-        T("HIỆN NHÃN ĐỎ CẠNH TÊN KHI KHÁCH BÌNH LUẬN", 11.5f, BV.BOLD, C.muted, Modifier.padding(start = 4.dp), track = 0.4f)
-        Row(Modifier.fillMaxWidth().cardStyle(16f).padding(horizontal = 14.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { CustomerBadges(null, true) }
-            Toggle(c.isBom) { store.setBom(it, c.id) }
+        T("HIỆN CẢNH BÁO CẠNH TÊN KHI KHÁCH BÌNH LUẬN", 11.5f, BV.BOLD, C.muted, Modifier.padding(start = 4.dp), track = 0.4f)
+        Column(Modifier.fillMaxWidth().cardStyle(16f).padding(horizontal = 14.dp)) {
+            Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { ChotDaoBadge() }
+                Toggle(c.isChotDao) { store.setChotDao(it, c.id) }
+            }
+            HairLine()
+            Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { CustomerBadges(null, true) }
+                Toggle(c.isBom) { store.setBom(it, c.id) }
+            }
         }
         PrimaryButton("Xong", fontSize = 15f) { ui.dismissSheet() }
     }
@@ -118,8 +130,10 @@ private fun LabelOption(text: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 fun CustomerRow(c: Customer, orderCount: Int, onClick: () -> Unit) {
     val unpriced = c.items.count { it.price <= 0 }
+    val label = c.manualLabel ?: if (c.isBigSpender) CustomerLabel.BIG else if (c.isNewToday) CustomerLabel.NEW else null
+    val extraRow = c.isChotDao && (label != null || c.isBom)
     Row(
-        Modifier.fillMaxWidth().height(69.dp).cardStyle(18f).tap(onClick = onClick).padding(horizontal = 15.dp),
+        Modifier.fillMaxWidth().height(if (extraRow) 92.dp else 69.dp).cardStyle(18f).tap(onClick = onClick).padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -129,11 +143,12 @@ fun CustomerRow(c: Customer, orderCount: Int, onClick: () -> Unit) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f, fill = false)) { T(c.displayName, 15f, BV.BOLD, shrink = true, minScale = 0.85f) }
                     // Danh sách giữ cách cũ (không hiện "Khách cũ" tự tính), nhãn chọn tay thì luôn hiện.
-                    val label = c.manualLabel ?: if (c.isBigSpender) CustomerLabel.BIG else if (c.isNewToday) CustomerLabel.NEW else null
-                    if (label != null || c.isBom) Box(Modifier.padding(start = 7.dp)) { CustomerBadges(label, c.isBom) }
+                    if (c.isChotDao) Box(Modifier.padding(start = 7.dp)) { ChotDaoBadge() }
+                    else if (label != null || c.isBom) Box(Modifier.padding(start = 7.dp)) { CustomerBadges(label, c.isBom) }
                 }
                 T(money(c.total), 14f, BV.HEAVY, maxLines = 1)
             }
+            if (extraRow) CustomerBadges(label, c.isBom)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) {
                     // Khách có món chưa có giá: nhắc đỏ thay cho @tài khoản · ngày mua.
@@ -267,14 +282,16 @@ fun CustomerDetailScreen(customerId: String) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Box(Modifier.weight(1f, fill = false)) { T(c.displayName, 18f, BV.BOLD, shrink = true, minScale = 0.8f) }
-                                // Nhãn cạnh tên khách: bấm vào để chọn nhãn tay hoặc bật / tắt Bom hàng.
+                                // Bấm nhãn cạnh tên để chọn phân loại và cảnh báo.
                                 Row(Modifier.plainTap { ui.present(0.42f) { CustomerLabelSheet(c.id) } }.padding(vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (c.shownLabel == null && !c.isBom) Badge("Gắn nhãn", C.muted, C.field)
+                                    if (c.isChotDao) ChotDaoBadge()
+                                    else if (c.shownLabel == null && !c.isBom) Badge("Gắn nhãn", C.muted, C.field)
                                     else CustomerBadges(c.shownLabel, c.isBom)
                                     Icon(IconName.CHEVRON_DOWN, 11f, 2.6f, C.muted)
                                 }
                             }
+                            if (c.isChotDao && (c.shownLabel != null || c.isBom)) CustomerBadges(c.shownLabel, c.isBom)
                             T("@" + c.uniqueId, 13f, BV.MEDIUM, C.muted, maxLines = 1)
                         }
                     }

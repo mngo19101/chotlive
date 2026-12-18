@@ -164,6 +164,9 @@ extension Store {
         let localIds = Set(customers.map(\.id))
         let protected = sync.syncedOnce ? sync.dirtyCustomers : sync.dirtyCustomers.union(localIds)
 
+        // Server cũ không trả chotDao. Chỉ giữ nhãn trên máy nếu trường này vắng mặt.
+        var localChotDao: [String: Bool] = [:]
+        for c in customers { localChotDao[c.id] = c.chotDao }
         var nextCustomers: [Customer] = []
         for var c in snap.customers where !protected.contains(c.id) {
             let hadItems = !c.items.isEmpty
@@ -171,6 +174,7 @@ extension Store {
             if hadItems && c.items.isEmpty { continue }
             keepLocalDrafts(&c)
             keepLocalApprovedWaybills(&c)
+            if c.chotDao == nil { c.chotDao = localChotDao[c.id] }
             nextCustomers.append(c)
         }
         nextCustomers.append(contentsOf: customers.filter { protected.contains($0.id) })

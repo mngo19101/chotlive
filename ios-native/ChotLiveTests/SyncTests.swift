@@ -43,6 +43,35 @@ final class SyncTests: XCTestCase {
 
     // MARK: - Định dạng dữ liệu server
 
+    func testChotDaoIsIndependentAndSurvivesLegacySnapshots() throws {
+        let store = makeStore()
+        markSynced(store)
+        var customer = serverCustomer("linh", items: ["i1"])
+        customer.label = "old"
+        customer.bom = true
+        store.applyServer(ServerSnapshot(customers: [customer]))
+        XCTAssertFalse(store.customers[0].isChotDao)
+        store.setChotDao(true, customerId: customer.id)
+        let update = try XCTUnwrap(store.makeSyncUpdate())
+        XCTAssertTrue(try XCTUnwrap(update.customers.first).isChotDao)
+        store.acknowledgeSync(id: update.id)
+        store.applyServer(ServerSnapshot(customers: [customer]))
+        store.save()
+        let reloaded = makeStore()
+        XCTAssertTrue(try XCTUnwrap(reloaded.customers.first).isChotDao)
+        reloaded.setChotDao(false, customerId: customer.id)
+        let off = try XCTUnwrap(reloaded.makeSyncUpdate())
+        XCTAssertEqual(off.customers.first?.chotDao, false)
+        XCTAssertEqual(off.customers.first?.label, "old")
+        XCTAssertEqual(off.customers.first?.bom, true)
+        reloaded.acknowledgeSync(id: off.id)
+        for value in [true, false] {
+            customer.chotDao = value
+            reloaded.applyServer(ServerSnapshot(customers: [customer]))
+            XCTAssertEqual(reloaded.customers.first?.chotDao, value)
+        }
+    }
+
     func testDecodesServerSnapshot() throws {
         let json = """
         {"customers":[{"id":"linh","uniqueId":"Linh","userId":"719","nickname":"Linh","address":null,

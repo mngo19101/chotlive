@@ -510,12 +510,17 @@ struct OrderDetailView: View {
                 HStack(spacing: 12) {
                     Avatar(text: o.customer.initials, size: 52, fontSize: 18, seed: o.customer.id)
                     VStack(alignment: .leading, spacing: 4) {
+                        let label: CustomerLabel? = o.customer.manualLabel ?? (o.customer.isBigSpender ? .big : nil)
                         HStack(spacing: 10) {
                             T(o.customer.displayName, 17, .bold).lineLimit(1).minimumScaleFactor(0.8)
-                            let label: CustomerLabel? = o.customer.manualLabel ?? (o.customer.isBigSpender ? .big : nil)
-                            if label != nil || o.customer.isBom {
+                            if o.customer.isChotDao {
+                                ChotDaoBadge()
+                            } else if label != nil || o.customer.isBom {
                                 CustomerBadges(label: label, bom: o.customer.isBom)
                             }
+                        }
+                        if o.customer.isChotDao && (label != nil || o.customer.isBom) {
+                            CustomerBadges(label: label, bom: o.customer.isBom)
                         }
                         T("@\(o.customer.uniqueId) · \(store.orders(of: o.customer).count) đơn", 13, .medium, Theme.muted).lineLimit(1)
                     }
