@@ -752,24 +752,14 @@ struct CustomersView: View {
     private func row(_ c: Customer) -> some View {
         let unpriced = c.items.filter { $0.price <= 0 }.count
         let label: CustomerLabel? = c.manualLabel ?? (c.isBigSpender ? .big : c.isNewToday ? .new : nil)
-        let extraRow = c.isChotDao && (label != nil || c.isBom)
+        let hasBadges = label != nil || c.isChotDao || c.isBom
         return HStack(spacing: 12) {
             Avatar(text: c.initials, seed: c.id)
-            // Hai dòng tách riêng: dòng @tài khoản được chạy dài xuống dưới cột tiền như trong mẫu.
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 0) {
-                    T(c.displayName, 15, .bold).lineLimit(1).minimumScaleFactor(0.85).offset(y: 1)
-                    // Danh sách giữ cách cũ (không hiện "Khách cũ" tự tính), nhãn chọn tay thì luôn hiện.
-                    if c.isChotDao {
-                        ChotDaoBadge().padding(.leading, 7)
-                    } else if label != nil || c.isBom {
-                        CustomerBadges(label: label, bom: c.isBom).padding(.leading, 7)
-                    }
-                    Spacer(minLength: 2)
-                    T(money(c.total), 14, .heavy).lineLimit(1).fixedSize()
-                }
-                if extraRow {
-                    CustomerBadges(label: label, bom: c.isBom)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    T(c.displayName, 15, .bold).lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    T(money(c.total), 15, .heavy).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 6) {
                     // Khách có món chưa có giá: nhắc đỏ thay cho @tài khoản · ngày mua.
@@ -782,15 +772,30 @@ struct CustomersView: View {
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Theme.redSoft))
                     } else {
-                        T("@\(c.uniqueId) · \(relativeDay(c.lastTs))", 12, .medium, Theme.muted).lineLimit(1)
+                        HStack(spacing: 0) {
+                            if !c.uniqueId.isEmpty {
+                                T("@\(c.uniqueId)", 12, .medium, Theme.muted).lineLimit(1)
+                                T(" · ", 12, .medium, Theme.muted).fixedSize()
+                            }
+                            let last = c.lastTs
+                            let whenText = Clock.isToday(last) ? "\(timeText(last)) hôm nay" : relativeDay(last)
+                            T(whenText, 12, .medium, Theme.muted).lineLimit(1).fixedSize()
+                        }
                     }
                     Spacer(minLength: 0)
                     T("\(store.orders(of: c).count) đơn", 12, .medium, Theme.muted).lineLimit(1).fixedSize()
                 }
+                if hasBadges {
+                    ViewThatFits(in: .horizontal) {
+                        listBadges(c, label: label, size: 11, pad: 8)
+                        listBadges(c, label: label, size: 10, pad: 4)
+                    }
+                }
             }
         }
         .padding(.horizontal, 15)
-        .frame(minHeight: extraRow ? 92 : 69)
+        .padding(.vertical, 12)
+        .frame(minHeight: 69)
         .cardStyle(18)
         // Viền đỏ dày như thẻ bình luận chưa có giá trên live.
         .overlay {
@@ -799,6 +804,23 @@ struct CustomersView: View {
             }
         }
         .contentShape(Rectangle())
+    }
+
+    // Riêng danh sách dùng nền nhạt, giữ cảnh báo đậm trên màn hình live.
+    private func listBadges(_ c: Customer, label: CustomerLabel?, size: CGFloat, pad: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            if let label {
+                CustomerBadges(label: label, bom: false, fontSize: size, height: 20, hPad: pad)
+            }
+            if c.isChotDao {
+                Badge(text: "Chốt dạo", color: .dynamic(0x994800, 0xFFBC70), fill: .dynamic(0xFFE9C7, 0x402711),
+                      fontSize: size, height: 20, hPad: pad)
+            }
+            if c.isBom {
+                Badge(text: "Bom hàng", color: Theme.red, fill: Theme.redSoft, fontSize: size, height: 20, hPad: pad)
+            }
+        }
+        .fixedSize()
     }
 }
 

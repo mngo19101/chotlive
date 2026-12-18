@@ -271,6 +271,14 @@ enum Demo {
         customers[0].chotDao = true
         customers[1].chotDao = true
         customers[1].bom = true
+        if screen == "customers" {
+            // Tên dài và món thiếu giá vẫn cần chừa chỗ cho tiền, số đơn và đủ ba nhãn.
+            customers[2].nickname = "Nguyễn Thị Hoàng Mai Phạm"
+            customers[2].items[0].price = 0
+            customers[2].label = "big"
+            customers[2].chotDao = true
+            customers[2].bom = true
+        }
 
         // Khách cũ để đủ 128 khách.
         for i in 0..<122 {

@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -131,24 +133,18 @@ private fun LabelOption(text: String, on: Boolean, onClick: () -> Unit) {
 fun CustomerRow(c: Customer, orderCount: Int, onClick: () -> Unit) {
     val unpriced = c.items.count { it.price <= 0 }
     val label = c.manualLabel ?: if (c.isBigSpender) CustomerLabel.BIG else if (c.isNewToday) CustomerLabel.NEW else null
-    val extraRow = c.isChotDao && (label != null || c.isBom)
     Row(
-        Modifier.fillMaxWidth().height(if (extraRow) 92.dp else 69.dp).cardStyle(18f).tap(onClick = onClick).padding(horizontal = 15.dp),
+        Modifier.fillMaxWidth().heightIn(min = 69.dp).cardStyle(18f).tap(onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Avatar(c.initials, c.id)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f, fill = false)) { T(c.displayName, 15f, BV.BOLD, shrink = true, minScale = 0.85f) }
-                    // Danh sách giữ cách cũ (không hiện "Khách cũ" tự tính), nhãn chọn tay thì luôn hiện.
-                    if (c.isChotDao) Box(Modifier.padding(start = 7.dp)) { ChotDaoBadge() }
-                    else if (label != null || c.isBom) Box(Modifier.padding(start = 7.dp)) { CustomerBadges(label, c.isBom) }
-                }
-                T(money(c.total), 14f, BV.HEAVY, maxLines = 1)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                T(c.displayName, 15f, BV.BOLD, modifier = Modifier.weight(1f), shrink = true, minScale = 0.85f)
+                T(money(c.total), 15f, BV.HEAVY, maxLines = 1)
             }
-            if (extraRow) CustomerBadges(label, c.isBom)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) {
                     // Khách có món chưa có giá: nhắc đỏ thay cho @tài khoản · ngày mua.
@@ -159,11 +155,38 @@ fun CustomerRow(c: Customer, orderCount: Int, onClick: () -> Unit) {
                             T("$unpriced món chưa có giá", 11.5f, BV.BOLD, C.red, maxLines = 1)
                         }
                     } else {
-                        T("@${c.uniqueId} · ${relativeDay(c.lastTs)}", 12f, BV.MEDIUM, C.muted, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (c.uniqueId.isNotEmpty()) {
+                                T("@${c.uniqueId}", 12f, BV.MEDIUM, C.muted, Modifier.weight(1f, fill = false), maxLines = 1)
+                                T(" · ", 12f, BV.MEDIUM, C.muted, maxLines = 1)
+                            }
+                            val last = c.lastTs
+                            val whenText = if (Clock.isToday(last)) "${timeText(last)} hôm nay" else relativeDay(last)
+                            T(whenText, 12f, BV.MEDIUM, C.muted, maxLines = 1)
+                        }
                     }
                 }
                 T("$orderCount đơn", 12f, BV.MEDIUM, C.muted, maxLines = 1)
             }
+            if (label != null || c.isChotDao || c.isBom) CustomerListBadges(c, label)
+        }
+    }
+}
+
+/** Riêng danh sách dùng nền nhạt, giữ cảnh báo đậm trên màn hình live. */
+@Composable
+private fun CustomerListBadges(c: Customer, label: CustomerLabel?) {
+    BoxWithConstraints {
+        val compact = maxWidth < 224.dp && label != null && c.isChotDao && c.isBom
+        val size = if (compact) 10f else 11f
+        val pad = if (compact) 4f else 8f
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (label != null) CustomerBadges(label, bom = false, fontSize = size, height = 20f, hPad = pad)
+            if (c.isChotDao) {
+                Badge("Chốt dạo", if (C.dark) Color(0xFFFFBC70) else Color(0xFF994800),
+                    if (C.dark) Color(0xFF402711) else Color(0xFFFFE9C7), size, 20f, pad)
+            }
+            if (c.isBom) Badge("Bom hàng", C.red, C.redSoft, size, 20f, pad)
         }
     }
 }
